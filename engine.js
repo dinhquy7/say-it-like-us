@@ -974,7 +974,61 @@
       example: "I'm on my way!"
     },
     {
-      pattern: /\b(do not|does not|did not|cannot|will not|would not|should not|could not|have not|has not|is not|are not|was not|were not|that is|there is|what is|who is|where is|it is|he is|she is|we are|they are|you are|I will|you will|we will|I have|I would)\b/gi,
+      pattern: /\battend\s+(the\s+)?(meeting|class|party|event)\b/gi,
+      replace: (m, art, noun) => `make it to ${art || "the "}${noun.toLowerCase()}`,
+      category: "naturalness",
+      fromLabel: "attend the meeting/event",
+      toLabel: "make it to the meeting/event",
+      explain: "Trong giao tiếp Mỹ hằng ngày, 'make it to the meeting' tự nhiên hơn 'attend the meeting' rất nhiều.",
+      example: "Not sure if I can make it to the meeting tomorrow."
+    },
+    {
+      pattern: /\bin\s+order\s+to\b/gi,
+      replace: "to",
+      category: "naturalness",
+      fromLabel: "in order to",
+      toLabel: "to",
+      explain: "Người Mỹ bỏ cụm dài dòng 'in order to', chỉ dùng 'to' ngắn gọn.",
+      example: "I left early to beat the traffic."
+    },
+    {
+      pattern: /\bat\s+(this|the)\s+moment\b/gi,
+      replace: "right now",
+      category: "vocab",
+      fromLabel: "at the moment / at this moment",
+      toLabel: "right now",
+      explain: "'Right now' tự nhiên và phổ biến hơn hẳn 'at this moment' trong đời sống Mỹ.",
+      example: "I'm a bit tied up right now."
+    },
+    {
+      pattern: /\bcan\s+you\s+tell\s+me\s+(where|what|when|how|why)\b/gi,
+      replace: (m, wh) => `do you know ${wh.toLowerCase()}`,
+      category: "naturalness",
+      fromLabel: "can you tell me where/what...",
+      toLabel: "do you know where/what...",
+      explain: "Khi hỏi thông tin đời thường, người Mỹ hay mở đầu bằng 'Do you know...?' hoặc 'Any idea...?' nghe tự nhiên hơn.",
+      example: "Hey, do you know where the nearest subway station is?"
+    },
+    {
+      pattern: /\bi\s+want\s+to\s+ask\s+you\s+about\b/gi,
+      replace: "I wanted to ask you about",
+      category: "naturalness",
+      fromLabel: "I want to ask you about",
+      toLabel: "I wanted to ask you about",
+      explain: "Dùng quá khứ nhẹ 'I wanted to ask...' là cách nói lịch sự và cực chuẩn văn hóa giao tiếp Mỹ.",
+      example: "Hey, I wanted to ask you about next week's schedule."
+    },
+    {
+      pattern: /\bdo\s+you\s+want\s+to\b/gi,
+      replace: "want to",
+      category: "naturalness",
+      fromLabel: "do you want to",
+      toLabel: "want to / wanna",
+      explain: "Trong khẩu ngữ Mỹ, người ta hay rút gọn 'Do you want to...?' thành 'Want to...?' hoặc 'Wanna...?'.",
+      example: "Want to grab some tacos for lunch?"
+    },
+    {
+      pattern: /\b(do not|does not|did not|cannot|will not|would not|should not|could not|have not|has not|is not|are not|was not|were not|that is|there is|what is|who is|where is|it is|he is|she is|we are|they are|you are|I will|you will|we will|I would)\b/gi,
       replace: (m) => {
         const cMap = {
           "do not": "don't", "does not": "doesn't", "did not": "didn't", "cannot": "can't",
@@ -984,7 +1038,7 @@
           "what is": "what's", "who is": "who's", "where is": "where's", "it is": "it's",
           "he is": "he's", "she is": "she's", "we are": "we're", "they are": "they're",
           "you are": "you're", "i will": "I'll", "you will": "you'll", "we will": "we'll",
-          "i have": "I've", "i would": "I'd"
+          "i would": "I'd"
         };
         return cMap[m.toLowerCase()] || m;
       },
@@ -993,6 +1047,15 @@
       toLabel: "dạng rút gọn (don't, it's, I'll...)",
       explain: "Tiếng Anh Mỹ đời thường ưu tiên dạng rút gọn (contractions) để giọng điệu tự nhiên, thân thiện.",
       example: "It's totally fine — I'll handle it."
+    },
+    {
+      pattern: /\bI\s+have\s+(been|got|seen|done|had|made|gone|heard|tried|finished|already|never|just)\b/g,
+      replace: (m, next) => `I've ${next}`,
+      category: "naturalness",
+      fromLabel: "I have + V3",
+      toLabel: "I've + V3",
+      explain: "Trong tiếng Anh Mỹ, 'I have' được rút gọn thành 'I've' khi đi với phân từ/trạng từ ('I've been', 'I've got'), còn trước danh từ vẫn giữ 'I have'.",
+      example: "I've been super busy all week."
     }
   ];
 
@@ -1324,6 +1387,35 @@
     return assembleLocalResult(trimmed, working, appliedChanges, context, false);
   }
 
+  function detectVietnamese(text) {
+    // Vietnamese-specific diacritics
+    if (/[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i.test(text)) {
+      return true;
+    }
+    // Common unaccented Vietnamese words heuristic (require >= 3 distinct matches)
+    const vnWords = /\b(toi|minh|ban|khong|duoc|hom|nay|ngay|mai|qua|di|lam|an|uong|nha|ngu|met|bua|giup|noi|tieng|anh|viet|rat|lam|roi|chua|tai|sao|the|nao|muon|can|nhung|vi|nen|voi|cua|cho)\b/gi;
+    const matches = new Set((text.toLowerCase().match(vnWords) || []));
+    return matches.size >= 3;
+  }
+
+  async function translateVietnameseToEnglish(text) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=vi|en`;
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const translated = (data?.responseData?.translatedText || "").trim();
+      if (!translated || translated.toLowerCase() === text.toLowerCase()) return null;
+      return translated;
+    } catch (_) {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function rewriteFreeSmart(inputText, context) {
     const trimmed = (inputText || "").trim();
     const presets = global.SAY_PRESETS || [];
@@ -1333,20 +1425,40 @@
           ...preset,
           original: trimmed,
           engine: "local",
-          model: "Local Smart Engine (Curated)"
+          model: "Free Smart Engine (Mẫu kinh điển)"
         };
       }
     }
 
+    let baseEnglish = trimmed;
+    const prefixChanges = [];
+    let wasTranslatedFromVi = false;
+
+    // 0. If user typed/spoke Vietnamese, translate to English first via free public API
+    if (detectVietnamese(trimmed)) {
+      const translated = await translateVietnameseToEnglish(trimmed);
+      if (translated) {
+        wasTranslatedFromVi = true;
+        baseEnglish = translated;
+        prefixChanges.push({
+          category: "vocab",
+          from: trimmed,
+          to: translated,
+          explanation_vi: "Phát hiện bạn nhập câu tiếng Việt → đã dịch sang tiếng Anh rồi tiếp tục chỉnh lại cho tự nhiên theo đời sống Mỹ.",
+          example: translated
+        });
+      }
+    }
+
     // 1. Run our Vietnamese-ESL + US rules first
-    const { working: afterLocal, appliedChanges } = applyLocalRules(trimmed);
+    const { working: afterLocal, appliedChanges } = applyLocalRules(baseEnglish);
 
     // 2. Run free LanguageTool en-US grammar & spelling pass on top
     const lt = await runLanguageToolPass(cleanSentenceCase(afterLocal));
     let finalWorking = lt.text;
-    const combinedChanges = [...appliedChanges, ...lt.changes];
+    const combinedChanges = [...prefixChanges, ...appliedChanges, ...lt.changes];
 
-    // 3. Re-run local rules once more if LanguageTool unlocked new phrasing (e.g. fixed typo -> matches US idiom)
+    // 3. Re-run local rules once more if LanguageTool unlocked new phrasing
     if (lt.changes.length > 0) {
       const second = applyLocalRules(finalWorking);
       finalWorking = second.working;
@@ -1357,7 +1469,20 @@
       }
     }
 
-    return assembleLocalResult(trimmed, finalWorking, combinedChanges, context, lt.used);
+    const hadZeroRealFixes = !wasTranslatedFromVi && combinedChanges.length === 0;
+    const result = assembleLocalResult(trimmed, finalWorking, [...combinedChanges], context, lt.used);
+    result.noRealChange = hadZeroRealFixes;
+    if (wasTranslatedFromVi) {
+      result.original_score = 20;
+      result.rewritten_score = 92;
+      result.detected_issue_summary_vi =
+        "Đã chuyển câu tiếng Việt của bạn sang tiếng Anh và tinh chỉnh cách diễn đạt tự nhiên theo 4 sắc thái Mỹ.";
+      result.model = "Free Hybrid Engine (Dịch Việt→Mỹ + Ngữ pháp)";
+    } else if (result.noRealChange) {
+      result.original_score = 82;
+      result.rewritten_score = 86;
+    }
+    return result;
   }
 
   /**
