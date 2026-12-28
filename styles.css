@@ -252,37 +252,37 @@ a:focus-visible {
    ========================================================= */
 
 .container {
-  max-width: 1240px;
+  max-width: 1180px;
   margin: 0 auto;
-  padding: 28px 24px 64px;
+  padding: 22px 24px 48px;
 }
 
 .hero {
-  max-width: 780px;
-  margin: 0 auto 28px;
+  max-width: 760px;
+  margin: 0 auto 22px;
   text-align: center;
 }
 
 .hero-kicker {
   display: inline-flex;
   align-items: center;
-  padding: 5px 13px;
+  padding: 4px 12px;
   border-radius: var(--radius-pill);
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--ink-secondary);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
   box-shadow: var(--shadow-sm);
 }
 
 .hero-title {
-  margin: 0 0 12px;
+  margin: 0;
   font-family: var(--font-serif);
-  font-size: clamp(28px, 3.8vw, 44px);
-  line-height: 1.16;
+  font-size: clamp(26px, 3.4vw, 40px);
+  line-height: 1.15;
   font-weight: 700;
   letter-spacing: -0.025em;
   color: var(--ink);
@@ -713,17 +713,17 @@ a:focus-visible {
    ========================================================= */
 
 .output-panel {
-  min-height: 540px;
+  min-height: 390px;
 }
 
 .empty-state {
-  min-height: 490px;
+  min-height: 345px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 24px 16px;
+  padding: 18px 16px;
 }
 
 .empty-illustration {
@@ -787,7 +787,7 @@ a:focus-visible {
 
 /* Loading State */
 .loading-state {
-  min-height: 490px;
+  min-height: 345px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1051,6 +1051,48 @@ a:focus-visible {
   background: var(--emerald-bg);
   border-color: var(--emerald-border);
   color: var(--emerald);
+}
+
+.saigon-card {
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  background: #FFF9F2;
+  border: 1px solid #F7D8B5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.saigon-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.saigon-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: #FFEDD5;
+  color: #9A3412;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.saigon-sub {
+  font-size: 12px;
+  color: #9A3412;
+  opacity: 0.8;
+}
+
+.saigon-text {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.55;
+  font-weight: 500;
+  color: #431407;
 }
 
 /* Sub-cards */
