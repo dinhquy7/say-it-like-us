@@ -429,15 +429,151 @@ a:focus-visible {
 }
 
 .icon-btn.recording {
-  background: var(--coral-bg);
-  color: var(--coral);
-  border-color: var(--coral-border);
-  animation: pulseRing 1.3s ease infinite;
+  background: #FEF2F2;
+  color: #DC2626;
+  border-color: #FCA5A5;
+  animation: pulseRing 1.2s ease infinite;
+}
+
+.icon-btn.processing {
+  background: var(--surface-tint);
+  color: var(--accent);
+  border-color: #93C5FD;
+  opacity: 0.85;
+  cursor: wait;
+}
+
+.sound-wave {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  height: 16px;
+}
+
+.sound-wave span {
+  width: 2.5px;
+  height: 6px;
+  border-radius: 99px;
+  background: currentColor;
+  animation: waveBounce 0.8s ease-in-out infinite;
+}
+
+.sound-wave span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.sound-wave span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+.icon-btn.recording .mic-icon-svg {
+  display: none;
+}
+
+.icon-btn.recording .sound-wave {
+  display: inline-flex;
+}
+
+@keyframes waveBounce {
+  0%, 100% { height: 5px; }
+  50% { height: 15px; }
 }
 
 @keyframes pulseRing {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(194, 65, 12, 0.28); }
-  50% { box-shadow: 0 0 0 6px rgba(194, 65, 12, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.32); }
+  50% { box-shadow: 0 0 0 7px rgba(220, 38, 38, 0); }
+}
+
+.mic-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  color: #B91C1C;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.mic-status-bar.is-processing {
+  background: var(--surface-tint);
+  border-color: #BFDBFE;
+  color: var(--accent-hover);
+}
+
+.mic-status-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: currentColor;
+  animation: dotBlink 1s ease-in-out infinite;
+}
+
+@keyframes dotBlink {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
+
+.editor-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.clear-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.clear-inline-btn:hover {
+  color: var(--coral);
+  background: var(--coral-bg);
+  border-color: var(--coral-border);
+}
+
+.clear-inline-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+  pointer-events: none;
+}
+
+.ios-mic-tip {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--amber-bg);
+  border: 1px solid #FDE68A;
+  color: #78350F;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.tip-close-btn {
+  border: none;
+  background: transparent;
+  color: #92400E;
+  font-size: 18px;
+  line-height: 1;
+  padding: 0 2px;
+  flex-shrink: 0;
 }
 
 /* Context Chips */
