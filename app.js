@@ -26,7 +26,14 @@
     hasLocalServer: false,
     hasEnvApiKey: false,
     recognition: null,
-    isRecording: false,
+    micState: "idle", // "idle" | "listening" | "processing"
+    micSessionId: 0,
+    micLastTapAt: 0,
+    micWatchdogTimer: null,
+    micStartDelayTimer: null,
+    micProcessingTimer: null,
+    micConsecutiveErrors: 0,
+    micCapturedTranscript: "",
     micLang: "en-US",
     settings: {
       mode: "local",
@@ -47,6 +54,10 @@
     pasteBtn: document.getElementById("pasteBtn"),
     micLangBtn: document.getElementById("micLangBtn"),
     micBtn: document.getElementById("micBtn"),
+    micStatusBar: document.getElementById("micStatusBar"),
+    micStatusText: document.getElementById("micStatusText"),
+    iosMicTip: document.getElementById("iosMicTip"),
+    dismissIosTipBtn: document.getElementById("dismissIosTipBtn"),
 
     emptyState: document.getElementById("emptyState"),
     loadingState: document.getElementById("loadingState"),
@@ -187,6 +198,9 @@
   function updateCharCount() {
     const len = el.sourceInput.value.length;
     el.charCount.textContent = `${len} / 800 ký tự`;
+    if (el.clearBtn) {
+      el.clearBtn.disabled = len === 0;
+    }
     autoResizeTextarea();
   }
 
@@ -691,47 +705,283 @@
     window.speechSynthesis.speak(utter);
   }
 
-  // --- Voice Dictation (SpeechRecognition) ---
+  // --- Voice Dictation (iOS-hardened Fresh-Instance SpeechRecognition) ---
+  const MIC_DEBOUNCE_MS = 300;
+  const MIC_WATCHDOG_MS = 12000;
+  const MIC_BLUR_DELAY_MS = 100;
+  const MIC_PROCESSING_LOCK_MS = 500;
+
+  function setMicUIState(nextState, customStatusText) {
+    state.micState = nextState;
+    el.micBtn.classList.remove("recording", "processing");
+    el.micStatusBar.classList.remove("is-processing");
+
+    if (nextState === "listening") {
+      el.micBtn.disabled = false;
+      el.micBtn.classList.add("recording");
+      el.micBtn.setAttribute("aria-label", "Đang nghe — chạm để dừng micro");
+      el.micStatusText.textContent =
+        customStatusText ||
+        (state.micLang === "vi-VN"
+          ? "Đang nghe tiếng Việt... (chạm micro để dừng)"
+          : "Đang nghe tiếng Anh... (chạm micro để dừng)");
+      el.micStatusBar.classList.remove("hidden");
+    } else if (nextState === "processing") {
+      el.micBtn.disabled = true;
+      el.micBtn.classList.add("processing");
+      el.micBtn.setAttribute("aria-label", "Đang nhận diện giọng nói");
+      el.micStatusText.textContent = customStatusText || "Đang nhận diện...";
+      el.micStatusBar.classList.add("is-processing");
+      el.micStatusBar.classList.remove("hidden");
+    } else {
+      el.micBtn.disabled = false;
+      el.micBtn.setAttribute("aria-label", "Nhập bằng giọng nói");
+      el.micStatusBar.classList.add("hidden");
+    }
+  }
+
+  function clearMicTimers() {
+    if (state.micWatchdogTimer) {
+      clearTimeout(state.micWatchdogTimer);
+      state.micWatchdogTimer = null;
+    }
+    if (state.micStartDelayTimer) {
+      clearTimeout(state.micStartDelayTimer);
+      state.micStartDelayTimer = null;
+    }
+    if (state.micProcessingTimer) {
+      clearTimeout(state.micProcessingTimer);
+      state.micProcessingTimer = null;
+    }
+  }
+
+  function detachAndClearRecognition() {
+    const rec = state.recognition;
+    state.recognition = null;
+    if (rec) {
+      rec.onstart = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      rec.onspeechend = null;
+    }
+    return rec;
+  }
+
+  function abortRecognition(silent = true) {
+    state.micSessionId += 1;
+    clearMicTimers();
+    const rec = detachAndClearRecognition();
+    if (rec) {
+      try {
+        rec.abort();
+      } catch (_) {}
+    }
+    state.micCapturedTranscript = "";
+    setMicUIState("idle");
+    if (!silent) {
+      showToast("Đã dừng micro.");
+    }
+  }
+
+  function armMicWatchdog(sessionId) {
+    if (state.micWatchdogTimer) {
+      clearTimeout(state.micWatchdogTimer);
+    }
+    state.micWatchdogTimer = setTimeout(() => {
+      if (sessionId !== state.micSessionId) return;
+      const captured = state.micCapturedTranscript.trim();
+      abortRecognition(true);
+      if (captured) {
+        el.sourceInput.value = captured.slice(0, 800);
+        updateCharCount();
+        runRewrite(false);
+      } else {
+        showToast("Hết thời gian chờ âm thanh, chạm micro để thử lại nhé.");
+      }
+    }, MIC_WATCHDOG_MS);
+  }
+
+  function recordMicError(errorCode) {
+    // Ignore intentional user aborts
+    if (errorCode === "aborted") return;
+    state.micConsecutiveErrors += 1;
+    if (state.micConsecutiveErrors >= 2 && el.iosMicTip) {
+      el.iosMicTip.classList.remove("hidden");
+    }
+  }
+
+  function createRecognition(sessionId) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return null;
+
+    const rec = new SR();
+    rec.lang = state.micLang;
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    let finalText = "";
+
+    rec.onstart = () => {
+      if (sessionId !== state.micSessionId) return;
+      setMicUIState("listening");
+      armMicWatchdog(sessionId);
+    };
+
+    rec.onresult = (event) => {
+      if (sessionId !== state.micSessionId) return;
+      armMicWatchdog(sessionId);
+
+      let interimText = "";
+      finalText = "";
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i];
+        const seg = res?.[0]?.transcript || "";
+        if (res.isFinal) {
+          finalText += seg;
+        } else {
+          interimText += seg;
+        }
+      }
+
+      const liveText = (finalText + interimText).trim();
+      if (liveText) {
+        state.micCapturedTranscript = liveText;
+        el.sourceInput.value = liveText.slice(0, 800);
+        updateCharCount();
+      }
+    };
+
+    rec.onspeechend = () => {
+      if (sessionId !== state.micSessionId) return;
+      setMicUIState("processing", "Đang nhận diện...");
+    };
+
+    rec.onerror = (event) => {
+      if (sessionId !== state.micSessionId) return;
+      const code = event?.error || "unknown";
+      clearMicTimers();
+      detachAndClearRecognition();
+      setMicUIState("idle");
+
+      if (code === "aborted") return;
+
+      recordMicError(code);
+      if (code === "not-allowed" || code === "service-not-allowed") {
+        showToast("Trình duyệt chưa cấp quyền micro. Hãy kiểm tra cài đặt Micro.");
+      } else if (code === "no-speech") {
+        showToast("Chưa nghe rõ giọng nói, hãy nói gần micro hơn nhé.");
+      } else {
+        showToast("Không nhận diện được giọng nói, hãy thử lại.");
+      }
+    };
+
+    rec.onend = () => {
+      if (sessionId !== state.micSessionId) return;
+      clearMicTimers();
+      detachAndClearRecognition();
+
+      const transcript = (finalText || state.micCapturedTranscript || "").trim();
+      state.micCapturedTranscript = "";
+
+      if (transcript) {
+        state.micConsecutiveErrors = 0;
+        if (el.iosMicTip) el.iosMicTip.classList.add("hidden");
+        setMicUIState("processing", "Đang nhận diện...");
+        el.sourceInput.value = transcript.slice(0, 800);
+        updateCharCount();
+
+        state.micProcessingTimer = setTimeout(() => {
+          if (sessionId !== state.micSessionId) return;
+          setMicUIState("idle");
+          runRewrite(false);
+        }, MIC_PROCESSING_LOCK_MS);
+      } else {
+        setMicUIState("idle");
+      }
+    };
+
+    return rec;
+  }
+
   function toggleDictation() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
-      showToast("Trình duyệt này chưa hỗ trợ nhập bằng micro.");
+      showToast("Trình duyệt này chưa hỗ trợ micro trực tiếp — hãy dùng phím Micro trên bàn phím điện thoại.");
+      if (el.iosMicTip) el.iosMicTip.classList.remove("hidden");
       return;
     }
-    if (state.isRecording && state.recognition) {
-      state.recognition.stop();
-      return;
-    }
-    const rec = new SR();
-    rec.lang = state.micLang;
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    state.recognition = rec;
-    state.isRecording = true;
-    el.micBtn.classList.add("recording");
-    showToast(
-      state.micLang === "vi-VN"
-        ? "Đang nghe tiếng Việt... Hãy nói câu của bạn."
-        : "Đang nghe tiếng Anh... Hãy nói câu của bạn."
-    );
 
-    rec.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript || "";
-      if (transcript) {
-        el.sourceInput.value = transcript;
-        updateCharCount();
-        showToast("Đã nhận giọng nói — đang chuyển sang chuẩn Mỹ!");
-        runRewrite(false);
+    // 300ms anti-double-tap debounce
+    const now = Date.now();
+    if (now - state.micLastTapAt < MIC_DEBOUNCE_MS) return;
+    state.micLastTapAt = now;
+
+    // Ignore taps while finishing processing lock
+    if (state.micState === "processing") return;
+
+    // If already listening, stop gracefully and show brief "Đang nhận diện..." state
+    if (state.micState === "listening") {
+      setMicUIState("processing", "Đang nhận diện...");
+      const activeRec = state.recognition;
+      const sid = state.micSessionId;
+      if (activeRec) {
+        try {
+          activeRec.stop();
+        } catch (_) {
+          abortRecognition(true);
+        }
+        // Fallback safety release if iOS fails to fire onend after stop()
+        state.micWatchdogTimer = setTimeout(() => {
+          if (sid !== state.micSessionId) return;
+          const captured = state.micCapturedTranscript.trim();
+          abortRecognition(true);
+          if (captured) {
+            el.sourceInput.value = captured.slice(0, 800);
+            updateCharCount();
+            runRewrite(false);
+          }
+        }, 2500);
+      } else {
+        abortRecognition(true);
       }
-    };
-    rec.onerror = () => {
-      showToast("Không nhận được giọng nói, hãy thử lại.");
-    };
-    rec.onend = () => {
-      state.isRecording = false;
-      el.micBtn.classList.remove("recording");
-    };
-    rec.start();
+      return;
+    }
+
+    // Fresh start: dismiss iOS virtual keyboard first, wait 100ms, then create fresh instance
+    const sessionId = ++state.micSessionId;
+    clearMicTimers();
+    const stale = detachAndClearRecognition();
+    if (stale) {
+      try {
+        stale.abort();
+      } catch (_) {}
+    }
+
+    state.micCapturedTranscript = "";
+    el.sourceInput.blur();
+    setMicUIState("listening");
+
+    state.micStartDelayTimer = setTimeout(() => {
+      if (sessionId !== state.micSessionId) return;
+      const freshRec = createRecognition(sessionId);
+      if (!freshRec) {
+        setMicUIState("idle");
+        return;
+      }
+      state.recognition = freshRec;
+      armMicWatchdog(sessionId);
+      try {
+        freshRec.start();
+      } catch (err) {
+        clearMicTimers();
+        detachAndClearRecognition();
+        setMicUIState("idle");
+        recordMicError(err?.name || "start-error");
+        showToast("Micro chưa kịp khởi động, hãy chạm lại sau 1 giây nhé.");
+      }
+    }, MIC_BLUR_DELAY_MS);
   }
 
   // --- Copy & Phrasebook ---
@@ -932,10 +1182,17 @@
     });
 
     el.clearBtn.addEventListener("click", () => {
+      // Abort mic immediately without focusing textarea (avoids iOS keyboard/audio-session lockup)
+      abortRecognition(true);
       el.sourceInput.value = "";
       updateCharCount();
-      el.sourceInput.focus();
     });
+
+    if (el.dismissIosTipBtn) {
+      el.dismissIosTipBtn.addEventListener("click", () => {
+        el.iosMicTip.classList.add("hidden");
+      });
+    }
 
     if (el.pasteBtn) {
       el.pasteBtn.addEventListener("click", async () => {
@@ -958,6 +1215,9 @@
     window.addEventListener("resize", updateEnginePill);
 
     el.micLangBtn.addEventListener("click", () => {
+      if (state.micState !== "idle") {
+        abortRecognition(true);
+      }
       state.micLang = state.micLang === "en-US" ? "vi-VN" : "en-US";
       const isVi = state.micLang === "vi-VN";
       el.micLangBtn.textContent = isVi ? "VI" : "EN";
