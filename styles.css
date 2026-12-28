@@ -1423,6 +1423,32 @@ a:focus-visible {
   color: var(--ink-muted);
 }
 
+.field-help a {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.key-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.key-input-row .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.key-status-ok {
+  color: var(--emerald);
+  font-weight: 600;
+}
+
+.key-status-err {
+  color: var(--coral);
+  font-weight: 600;
+}
+
 .modal-footer {
   padding: 14px 20px;
   border-top: 1px solid var(--border);
