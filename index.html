@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SayItLikeUS — Chuyển Tiếng Anh Dở Tệ Thành Chuẩn Đời Sống Mỹ</title>
-  <meta name="description" content="Chuyển câu tiếng Anh chưa tự nhiên thành tiếng Anh thông dụng trong đời sống Mỹ, chỉnh sửa ngữ pháp và từ vựng sát thực tế nhất kèm giải thích tiếng Việt." />
+  <meta name="description" content="Chuyển câu tiếng Anh chưa tự nhiên thành tiếng Anh thông dụng trong đời sống Mỹ kèm nghĩa tiếng Việt đời sống kiểu Sài Gòn." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
@@ -27,9 +27,8 @@
       <nav class="topbar-actions" aria-label="Công cụ chính">
         <button id="engineStatusBtn" type="button" class="pill-btn engine-pill" aria-haspopup="dialog">
           <span class="status-dot" id="engineDot" aria-hidden="true"></span>
-          <span id="engineLabel">Local Smart Engine</span>
+          <span id="engineLabel">Free Smart Engine</span>
           <svg class="icon-xs" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="hidden" />
             <path d="M6 8l4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </button>
@@ -47,20 +46,17 @@
 
   <!-- Main Content -->
   <main id="top" class="container">
-    <!-- Hero Intro -->
+    <!-- Compact Hero -->
     <section class="hero" aria-labelledby="heroHeading">
       <div class="hero-kicker">Chỉnh ngữ pháp &bull; Nâng cấp từ vựng &bull; Chuẩn giao tiếp Mỹ</div>
       <h1 id="heroHeading" class="hero-title">
         Biến câu tiếng Anh <span class="strike-accent">dở tệ</span> thành cách nói <em>chuẩn người Mỹ</em>.
       </h1>
-      <p class="hero-lead">
-        Gõ câu tiếng Anh bạn đang nghĩ (dù sai ngữ pháp hay dịch word-by-word). Công cụ sẽ viết lại tự nhiên theo đúng ngữ cảnh đời sống Mỹ và giải thích rõ từng chỗ sửa bằng tiếng Việt.
-      </p>
     </section>
 
     <!-- Studio Grid -->
     <section class="studio-grid" aria-label="Không gian chuyển đổi câu">
-      <!-- LEFT: Input Column -->
+      <!-- LEFT: Minimal Input Column -->
       <div class="panel input-panel">
         <div class="panel-header">
           <div>
@@ -83,24 +79,15 @@
           </div>
         </div>
 
-        <!-- Context Selector -->
-        <div class="context-row" role="radiogroup" aria-label="Ngữ cảnh giao tiếp">
-          <button type="button" class="context-chip active" data-context="everyday" role="radio" aria-checked="true">Đời sống</button>
-          <button type="button" class="context-chip" data-context="workplace" role="radio" aria-checked="false">Công sở Mỹ</button>
-          <button type="button" class="context-chip" data-context="cafe" role="radio" aria-checked="false">Quán xá / Mua đồ</button>
-          <button type="button" class="context-chip" data-context="social" role="radio" aria-checked="false">Bạn bè / Hẹn hò</button>
-          <button type="button" class="context-chip" data-context="texting" role="radio" aria-checked="false">Nhắn tin / DM</button>
-        </div>
-
         <!-- Textarea -->
         <div class="editor-wrap">
-          <label for="sourceInput" class="sr-only">Nhập câu tiếng Anh cần chỉnh sửa</label>
+          <label for="sourceInput" class="sr-only">Nhập câu tiếng Anh hoặc tiếng Việt cần chuyển sang chuẩn Mỹ</label>
           <textarea
             id="sourceInput"
             class="source-textarea"
-            rows="5"
+            rows="6"
             maxlength="800"
-            placeholder="Nhập câu tiếng Anh dở tệ HOẶC tiếng Việt (VD: Hôm nay tôi mệt quá, hay: Sorry I late because traffic jam...)"
+            placeholder="Nhập câu tiếng Anh hoặc tiếng Việt bạn muốn nói kiểu Mỹ..."
             spellcheck="false"
           ></textarea>
           <div class="editor-footer">
@@ -121,24 +108,9 @@
             Thử câu mẫu
           </button>
         </div>
-
-        <!-- Quick Awkward Examples -->
-        <div class="examples-section">
-          <div class="section-mini-label">Câu dở kinh điển của người Việt (bấm để thử ngay):</div>
-          <div id="exampleChips" class="example-chips"></div>
-        </div>
-
-        <!-- Recent History -->
-        <div id="historySection" class="history-section hidden">
-          <div class="history-header">
-            <span class="section-mini-label">Gần đây</span>
-            <button id="clearHistoryBtn" type="button" class="text-link-btn">Xóa lịch sử</button>
-          </div>
-          <div id="historyList" class="history-list"></div>
-        </div>
       </div>
 
-      <!-- RIGHT: Output Column -->
+      <!-- RIGHT: Focused Output Column -->
       <div class="panel output-panel" aria-live="polite">
         <!-- Empty / Welcome State -->
         <div id="emptyState" class="empty-state">
@@ -149,7 +121,7 @@
           </div>
           <h3 class="empty-title">Sẵn sàng nâng cấp câu nói của bạn</h3>
           <p class="empty-desc">
-            Nhập một câu bên trái hoặc chọn một ví dụ kinh điển để xem bản viết lại tự nhiên theo 4 sắc thái của người Mỹ, kèm so sánh từng từ và giải thích tiếng Việt.
+            Gõ hoặc nói một câu bên trái để nhận ngay 4 cách nói chuẩn Mỹ kèm dịch nghĩa đời sống kiểu Sài Gòn.
           </p>
         </div>
 
@@ -157,7 +129,7 @@
         <div id="loadingState" class="loading-state hidden" role="status">
           <div class="spinner" aria-hidden="true"></div>
           <p class="loading-text">Đang chỉnh lại cho chuẩn giọng Mỹ...</p>
-          <p class="loading-sub" id="loadingSub">Phân tích ngữ pháp, cụm từ tự nhiên và ngữ cảnh</p>
+          <p class="loading-sub" id="loadingSub">Đang xử lý câu của bạn</p>
           <button id="cancelLoadingBtn" type="button" class="small-btn" style="margin-top: 10px;">Hủy yêu cầu</button>
         </div>
 
@@ -167,12 +139,12 @@
             <strong>Không thể gọi Gemini AI:</strong>
             <span id="errorText"></span>
           </div>
-          <button id="fallbackLocalBtn" type="button" class="small-btn">Dùng Local Engine ngay</button>
+          <button id="fallbackLocalBtn" type="button" class="small-btn">Dùng Free Engine ngay</button>
         </div>
 
         <!-- Result Content -->
         <div id="resultView" class="result-view hidden">
-          <!-- Tone Tabs & Score -->
+          <!-- Tone Tabs -->
           <div class="result-top-bar">
             <div class="tone-tabs" role="tablist" aria-label="Sắc thái tiếng Anh Mỹ">
               <button type="button" class="tone-tab active" data-tone="everyday" role="tab" aria-selected="true">Đời sống Mỹ</button>
@@ -203,7 +175,7 @@
           <article class="hero-result-card">
             <div class="result-card-meta">
               <span id="activeToneBadge" class="tone-badge">Đời sống hàng ngày</span>
-              <span id="engineTag" class="engine-tag">Local Engine</span>
+              <span id="engineTag" class="engine-tag">Free Smart Engine</span>
             </div>
             <blockquote id="rewrittenSentence" class="native-quote"></blockquote>
 
@@ -238,47 +210,23 @@
             </div>
           </article>
 
+          <!-- Saigon Everyday Vietnamese Meaning Card -->
+          <section id="saigonMeaningCard" class="saigon-card" aria-labelledby="saigonHeading">
+            <div class="saigon-head">
+              <span id="saigonHeading" class="saigon-badge">Nghĩa đời sống kiểu Sài Gòn</span>
+              <span class="saigon-sub">Sát sắc thái đang chọn</span>
+            </div>
+            <p id="saigonMeaningText" class="saigon-text"></p>
+          </section>
+
           <!-- Honest Notice when Free Engine made no major edits -->
           <div id="aiUpgradeHint" class="ai-upgrade-hint hidden">
             <div class="ai-hint-copy">
-              <strong>Chưa cần sửa lỗi cơ bản — muốn viết lại tự nhiên sâu hơn?</strong>
-              <span>Chế độ Miễn phí chạy theo luật ngữ pháp/từ vựng phổ biến. Để AI hiểu ngữ cảnh và viết lại mượt như người Mỹ cho mọi câu bất kỳ, hãy bật <strong>Gemini AI</strong> (dùng key miễn phí từ Google AI Studio).</span>
+              <strong>Muốn viết lại tự nhiên sâu hơn?</strong>
+              <span>Chế độ Miễn phí chỉ bắt lỗi cơ bản. Bật <strong>Gemini AI</strong> để viết lại chuẩn Mỹ theo đúng ý của bạn.</span>
             </div>
             <button id="openAiFromHintBtn" type="button" class="small-btn">Bật Gemini AI</button>
           </div>
-
-          <!-- Word-by-word Diff -->
-          <section class="sub-card" aria-labelledby="diffHeading">
-            <div class="sub-card-head">
-              <h3 id="diffHeading" class="sub-card-title">So sánh từng chỗ sửa</h3>
-              <div class="diff-legend">
-                <span class="legend-del">Bỏ / Dở</span>
-                <span class="legend-add">Chuẩn Mỹ</span>
-              </div>
-            </div>
-            <div id="diffContainer" class="diff-box"></div>
-          </section>
-
-          <!-- Grammar & Vocab Breakdown -->
-          <section class="sub-card" aria-labelledby="changesHeading">
-            <div class="sub-card-head">
-              <h3 id="changesHeading" class="sub-card-title">Tại sao người Mỹ nói như vậy?</h3>
-              <span id="changesCount" class="mini-pill">0 điểm sửa</span>
-            </div>
-            <ul id="changesList" class="changes-list"></ul>
-          </section>
-
-          <!-- Reusable American Takeaways + Cultural Tip -->
-          <section class="sub-card" aria-labelledby="takeawaysHeading">
-            <div class="sub-card-head">
-              <h3 id="takeawaysHeading" class="sub-card-title">Cụm từ Mỹ đáng học thuộc</h3>
-            </div>
-            <div id="takeawaysList" class="takeaways-grid"></div>
-            <div id="culturalTipBox" class="cultural-tip">
-              <span class="tip-badge">Mẹo giao tiếp Mỹ</span>
-              <p id="culturalTipText"></p>
-            </div>
-          </section>
         </div>
       </div>
     </section>
@@ -312,7 +260,7 @@
       <div class="modal-header">
         <div>
           <h2 id="settingsTitle" class="drawer-title">Chế độ xử lý câu (Engine)</h2>
-          <p class="drawer-sub">Dùng ngay ngoại tuyến hoặc bật Gemini AI để xử lý mọi câu phức tạp</p>
+          <p class="drawer-sub">Dùng ngay miễn phí hoặc bật Gemini AI để sửa sâu mọi câu</p>
         </div>
         <button id="closeSettingsBtn" type="button" class="icon-btn" aria-label="Đóng cài đặt">
           <svg class="icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
