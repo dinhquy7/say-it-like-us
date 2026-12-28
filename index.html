@@ -315,8 +315,8 @@
           <label class="mode-option">
             <input type="radio" name="engineMode" value="local" checked />
             <div class="mode-copy">
-              <strong>Local Smart Engine (Mặc định &bull; Miễn phí)</strong>
-              <span>Chạy ngay lập tức, không cần API key. Tối ưu 60+ mẫu lỗi kinh điển và cụm từ Mỹ thông dụng.</span>
+              <strong>Free Smart Engine (Mặc định &bull; Miễn phí &bull; Không cần API Key)</strong>
+              <span>Kết hợp 100+ luật sửa lỗi tiếng Anh kiểu Việt–Mỹ và kiểm tra ngữ pháp/chính tả Mỹ tự động.</span>
             </div>
           </label>
           <label class="mode-option">
@@ -339,15 +339,22 @@
           </div>
           <div class="field-group">
             <label for="geminiApiKeyInput" class="field-label">Gemini API Key</label>
-            <input
-              id="geminiApiKeyInput"
-              type="password"
-              class="text-input"
-              placeholder="AIza... (lưu cục bộ trên trình duyệt của bạn)"
-              autocomplete="off"
-            />
+            <div class="key-input-row">
+              <input
+                id="geminiApiKeyInput"
+                name="gemini_api_key_custom"
+                type="password"
+                class="text-input"
+                placeholder="AIza... (lấy miễn phí tại Google AI Studio)"
+                autocomplete="new-password"
+                spellcheck="false"
+              />
+              <button id="toggleKeyVisBtn" type="button" class="small-btn" title="Hiện hoặc ẩn API Key">Hiện</button>
+              <button id="testKeyBtn" type="button" class="small-btn">Kiểm tra</button>
+            </div>
+            <p class="field-help" id="keyTestResult"></p>
             <p class="field-help" id="envKeyNotice">
-              Lấy API key miễn phí tại Google AI Studio. Key chỉ lưu trong <code>localStorage</code> của máy bạn.
+              Lấy key miễn phí tại <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Key chỉ lưu trong <code>localStorage</code> trên máy bạn.
             </p>
           </div>
         </div>
