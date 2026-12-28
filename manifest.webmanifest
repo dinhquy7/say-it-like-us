@@ -1,0 +1,17 @@
+{
+  "name": "SayItLikeUS — Tiếng Anh Đời Sống Mỹ",
+  "short_name": "SayItLikeUS",
+  "description": "Chuyển câu tiếng Anh chưa tự nhiên thành tiếng Anh thông dụng trong đời sống Mỹ kèm nghĩa tiếng Việt kiểu Sài Gòn.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#FAF8F5",
+  "theme_color": "#FAF8F5",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
