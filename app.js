@@ -104,6 +104,9 @@
     geminiConfigBox: document.getElementById("geminiConfigBox"),
     geminiModelSelect: document.getElementById("geminiModelSelect"),
     geminiApiKeyInput: document.getElementById("geminiApiKeyInput"),
+    toggleKeyVisBtn: document.getElementById("toggleKeyVisBtn"),
+    testKeyBtn: document.getElementById("testKeyBtn"),
+    keyTestResult: document.getElementById("keyTestResult"),
     envKeyNotice: document.getElementById("envKeyNotice"),
 
     toast: document.getElementById("toast")
@@ -175,7 +178,7 @@
       el.engineLabel.textContent = `Gemini AI · ${state.settings.model}`;
     } else {
       el.engineDot.classList.remove("gemini");
-      el.engineLabel.textContent = "Local Smart Engine";
+      el.engineLabel.textContent = "Free Smart Engine";
     }
   }
 
@@ -472,17 +475,38 @@
       }
     };
 
-    const res = await fetch("https://generativelanguage.googleapis.com/v1/interactions", {
-      method: "POST",
-      headers: {
+    const endpoints = [
+      "https://generativelanguage.googleapis.com/v1/interactions",
+      "https://generativelanguage.googleapis.com/v1beta/interactions"
+    ];
+
+    let raw = null;
+    let lastErr = "Không thể kết nối Gemini API.";
+    for (const url of endpoints) {
+      const headers = {
         "Content-Type": "application/json",
         "x-goog-api-key": apiKey
-      },
-      body: JSON.stringify(payload)
-    });
-    const raw = await res.json();
-    if (!res.ok) {
-      throw new Error(raw?.error?.message || `Gemini API HTTP ${res.status}`);
+      };
+      if (url.includes("v1beta")) {
+        headers["Api-Revision"] = "2026-05-20";
+      }
+      const res = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        raw = json;
+        break;
+      }
+      lastErr = json?.error?.message || `Gemini API HTTP ${res.status}`;
+      if (res.status !== 404 && res.status !== 400) {
+        break;
+      }
+    }
+    if (!raw) {
+      throw new Error(lastErr);
     }
     const steps = raw.steps || [];
     const textChunks = [];
@@ -520,9 +544,19 @@
     const useGemini = !forceLocal && state.settings.mode === "gemini";
 
     if (!useGemini) {
-      const result = window.SayEngine.rewriteLocally(text, state.context);
-      renderResult(result);
-      pushHistory(text, result);
+      state.isLoading = true;
+      el.rewriteBtn.disabled = true;
+      el.emptyState.classList.add("hidden");
+      el.loadingState.classList.remove("hidden");
+      el.loadingSub.textContent = "Đang kiểm tra ngữ pháp Mỹ, chính tả & nâng cấp cách diễn đạt...";
+      try {
+        const result = await window.SayEngine.rewriteFreeSmart(text, state.context);
+        renderResult(result);
+        pushHistory(text, result);
+      } finally {
+        state.isLoading = false;
+        el.rewriteBtn.disabled = false;
+      }
       return;
     }
 
@@ -792,6 +826,10 @@
     });
     el.geminiModelSelect.value = state.settings.model;
     el.geminiApiKeyInput.value = state.settings.apiKey;
+    el.geminiApiKeyInput.type = "password";
+    el.toggleKeyVisBtn.textContent = "Hiện";
+    el.keyTestResult.textContent = "";
+    el.keyTestResult.className = "field-help";
     el.geminiConfigBox.classList.toggle("dimmed", state.settings.mode !== "gemini");
     el.drawerBackdrop.classList.remove("hidden");
     el.settingsModal.classList.remove("hidden");
@@ -877,6 +915,53 @@
       });
     });
 
+    el.toggleKeyVisBtn.addEventListener("click", () => {
+      const isPwd = el.geminiApiKeyInput.type === "password";
+      el.geminiApiKeyInput.type = isPwd ? "text" : "password";
+      el.toggleKeyVisBtn.textContent = isPwd ? "Ẩn" : "Hiện";
+    });
+
+    el.testKeyBtn.addEventListener("click", async () => {
+      const key = el.geminiApiKeyInput.value.trim();
+      const model = el.geminiModelSelect.value;
+      if (!key && !state.hasEnvApiKey) {
+        el.keyTestResult.textContent = "Hãy dán Gemini API Key (bắt đầu bằng AIza...) trước khi kiểm tra.";
+        el.keyTestResult.className = "field-help key-status-err";
+        return;
+      }
+      if (key && !key.startsWith("AIza")) {
+        el.keyTestResult.textContent =
+          "Cảnh báo: Key không bắt đầu bằng 'AIza...' — có thể trình duyệt đã tự điền nhầm mật khẩu của bạn.";
+        el.keyTestResult.className = "field-help key-status-err";
+        return;
+      }
+      el.testKeyBtn.disabled = true;
+      el.keyTestResult.textContent = `Đang kiểm tra kết nối tới ${model}...`;
+      el.keyTestResult.className = "field-help";
+      try {
+        if (state.hasLocalServer) {
+          const headers = { "Content-Type": "application/json" };
+          if (key) headers["X-Gemini-Api-Key"] = key;
+          const r = await fetch("/api/rewrite", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ text: "I very like coffee", context: "everyday", model })
+          });
+          const j = await r.json();
+          if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+        } else {
+          await callGeminiDirectFromBrowser("I very like coffee", "everyday", model, key);
+        }
+        el.keyTestResult.textContent = `✓ Kết nối thành công với ${model}! Bấm "Lưu cài đặt" để bắt đầu dùng.`;
+        el.keyTestResult.className = "field-help key-status-ok";
+      } catch (err) {
+        el.keyTestResult.textContent = `✗ Lỗi API: ${err.message}`;
+        el.keyTestResult.className = "field-help key-status-err";
+      } finally {
+        el.testKeyBtn.disabled = false;
+      }
+    });
+
     el.saveSettingsBtn.addEventListener("click", () => {
       const checked = document.querySelector('input[name="engineMode"]:checked');
       state.settings.mode = checked ? checked.value : "local";
@@ -887,7 +972,7 @@
       showToast(
         state.settings.mode === "gemini"
           ? `Đã chuyển sang Gemini AI (${state.settings.model})`
-          : "Đã chuyển sang Local Smart Engine"
+          : "Đã chuyển sang Free Smart Engine"
       );
     });
 
