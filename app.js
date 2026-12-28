@@ -31,6 +31,7 @@
     currentResult: null,
     lastInput: "",
     isLoading: false,
+    activeAbortController: null,
     hasLocalServer: false,
     hasEnvApiKey: false,
     recognition: null,
@@ -39,6 +40,7 @@
     settings: {
       mode: "local",
       model: "gemini-helium",
+      transport: "",
       apiKey: ""
     },
     saved: [],
@@ -62,6 +64,7 @@
     emptyState: document.getElementById("emptyState"),
     loadingState: document.getElementById("loadingState"),
     loadingSub: document.getElementById("loadingSub"),
+    cancelLoadingBtn: document.getElementById("cancelLoadingBtn"),
     errorBanner: document.getElementById("errorBanner"),
     errorText: document.getElementById("errorText"),
     fallbackLocalBtn: document.getElementById("fallbackLocalBtn"),
@@ -409,18 +412,25 @@
     });
   }
 
-  async function fetchWithTimeout(url, options = {}, timeoutMs = 18000) {
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    state.activeAbortController = controller;
+    const timer = setTimeout(() => controller.abort("timeout"), timeoutMs);
     try {
       return await fetch(url, { ...options, signal: controller.signal });
     } catch (err) {
       if (err && err.name === "AbortError") {
+        if (controller.signal.reason === "user_cancel") {
+          throw new Error("Đã hủy yêu cầu theo ý bạn.");
+        }
         throw new Error(`Hết thời gian chờ (${Math.round(timeoutMs / 1000)}s) khi gọi Gemini API.`);
       }
       throw err;
     } finally {
       clearTimeout(timer);
+      if (state.activeAbortController === controller) {
+        state.activeAbortController = null;
+      }
     }
   }
 
@@ -486,7 +496,10 @@
     return JSON.parse(cleaned);
   }
 
-  async function callGeminiDirectFromBrowser(text, context, model, apiKey) {
+  async function callGeminiDirectFromBrowser(text, context, model, apiKey, onProgress) {
+    const notify = (msg) => {
+      if (typeof onProgress === "function") onProgress(msg);
+    };
     const schema = {
       type: "object",
       properties: {
@@ -542,12 +555,11 @@
     };
 
     const systemInstruction =
-      "You are an American English coach helping Vietnamese speakers turn awkward English, broken English, OR Vietnamese (or mixed Viet-Eng) sentences into realistic, natural everyday American English. Always output natural US English in all 4 variants, preserve the exact intended meaning, prefer natural contractions and American idioms, and write all Vietnamese explanation fields in clear modern Vietnamese. Return ONLY valid JSON matching the schema.";
-    const userPrompt = `Context: ${context}\nUser input (may be broken English, Vietnamese, or mixed):\n"""\n${text}\n"""\nConvert into realistic everyday American English across all 4 variants and explain each grammar/vocab upgrade in Vietnamese.`;
+      "You are an American English coach helping Vietnamese speakers turn awkward English, broken English, OR Vietnamese (or mixed Viet-Eng) sentences into realistic, natural everyday American English. Always output natural US English in all 4 variants, preserve the exact intended meaning, prefer natural contractions and American idioms, and write all Vietnamese explanation fields in clear modern Vietnamese. Keep JSON concise. Return ONLY valid JSON matching the schema.";
+    const userPrompt = `Context: ${context}\nUser input:\n"""\n${text}\n"""\nConvert into realistic everyday American English across all 4 variants and explain each key fix in Vietnamese.`;
 
     const chosenModel = model || "gemini-helium";
-    const payload = {
-      model: chosenModel,
+    const baseInteractionsPayload = {
       system_instruction: systemInstruction,
       input: userPrompt,
       store: false,
@@ -557,114 +569,153 @@
         schema
       },
       generation_config: {
-        max_output_tokens: 1800
+        thinking_level: "low",
+        max_output_tokens: 2400
       }
     };
 
-    // Note: Do NOT send custom headers like Api-Revision from the browser — CORS preflight rejects them on v1beta.
-    const endpoints = [
-      "https://generativelanguage.googleapis.com/v1/interactions",
-      "https://generativelanguage.googleapis.com/v1beta/interactions"
-    ];
-
-    async function tryInteractions(targetModel) {
-      const reqBody = JSON.stringify({ ...payload, model: targetModel });
-      let errMsg = "Không thể kết nối Gemini Interactions API.";
-      let status = 0;
-      for (const url of endpoints) {
-        try {
-          const res = await fetchWithTimeout(
-            url,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "x-goog-api-key": apiKey
-              },
-              body: reqBody
+    async function tryInteractionsEndpoint(url, transportId, targetModel) {
+      notify(`Đang gọi ${targetModel} (${transportId === "interactions_v1" ? "v1" : "v1beta"})...`);
+      const reqBody = JSON.stringify({ ...baseInteractionsPayload, model: targetModel });
+      try {
+        const res = await fetchWithTimeout(
+          url,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey
             },
-            20000
-          );
-          status = res.status;
-          const json = await res.json().catch(() => ({}));
-          if (res.ok) {
-            const steps = json.steps || [];
-            const textChunks = [];
-            for (let i = steps.length - 1; i >= 0; i--) {
-              const step = steps[i];
-              if (step.type !== "model_output") {
-                if (textChunks.length) break;
-                continue;
-              }
-              const joined = (step.content || [])
-                .filter((c) => c.type === "text" && c.text)
-                .map((c) => c.text)
-                .join("");
-              if (joined) textChunks.unshift(joined);
+            body: reqBody
+          },
+          15000
+        );
+        const json = await res.json().catch(() => ({}));
+        if (res.ok) {
+          const steps = json.steps || [];
+          const textChunks = [];
+          for (let i = steps.length - 1; i >= 0; i--) {
+            const step = steps[i];
+            if (step.type !== "model_output") {
+              if (textChunks.length) break;
+              continue;
             }
-            const outputText = textChunks.join("").trim();
-            if (outputText) {
-              const parsed = parseJsonSafely(outputText);
-              parsed.engine = "gemini";
-              parsed.model = targetModel;
-              return { ok: true, parsed };
-            }
+            const joined = (step.content || [])
+              .filter((c) => c.type === "text" && c.text)
+              .map((c) => c.text)
+              .join("");
+            if (joined) textChunks.unshift(joined);
           }
-          errMsg = json?.error?.message || `Gemini API HTTP ${res.status}`;
-          if (res.status === 401 || res.status === 403 || res.status === 429) {
-            return { ok: false, status, errMsg, fatal: true };
+          const outputText = textChunks.join("").trim();
+          if (outputText) {
+            const parsed = parseJsonSafely(outputText);
+            parsed.engine = "gemini";
+            parsed.model = targetModel;
+            parsed.transport = transportId;
+            return { ok: true, parsed };
           }
-        } catch (err) {
-          errMsg = err.message || errMsg;
+          return { ok: false, status: 200, errMsg: "Gemini trả về phản hồi rỗng.", fatal: false };
         }
+        const errMsg = json?.error?.message || `Gemini API HTTP ${res.status}`;
+        if (res.status === 401 || res.status === 403 || res.status === 429) {
+          return { ok: false, status: res.status, errMsg, fatal: true };
+        }
+        return { ok: false, status: res.status, errMsg, fatal: false };
+      } catch (err) {
+        const isCancel = /Đã hủy/.test(err.message || "");
+        return { ok: false, status: 0, errMsg: err.message || "Lỗi mạng", fatal: isCancel };
       }
-      return { ok: false, status, errMsg, fatal: false };
     }
 
     async function tryGenerateContent(targetModel) {
-      const gcRes = await fetchWithTimeout(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemInstruction }] },
-            contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-            generationConfig: {
-              responseMimeType: "application/json",
-              responseSchema: schema,
-              maxOutputTokens: 1800
-            }
-          })
-        },
-        20000
-      );
-      const gcJson = await gcRes.json().catch(() => ({}));
-      if (!gcRes.ok) {
-        return { ok: false, errMsg: gcJson?.error?.message || `Gemini API HTTP ${gcRes.status}` };
+      notify(`Đang gọi nhanh ${targetModel} (generateContent)...`);
+      try {
+        const gcRes = await fetchWithTimeout(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemInstruction }] },
+              contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+              generationConfig: {
+                responseMimeType: "application/json",
+                responseSchema: schema,
+                maxOutputTokens: 2400
+              }
+            })
+          },
+          15000
+        );
+        const gcJson = await gcRes.json().catch(() => ({}));
+        if (!gcRes.ok) {
+          return {
+            ok: false,
+            errMsg: gcJson?.error?.message || `Gemini API HTTP ${gcRes.status}`,
+            fatal: gcRes.status === 401 || gcRes.status === 403 || gcRes.status === 429
+          };
+        }
+        const outputText = (gcJson.candidates?.[0]?.content?.parts || [])
+          .map((p) => p.text || "")
+          .join("")
+          .trim();
+        if (!outputText) return { ok: false, errMsg: "Gemini API trả về nội dung trống.", fatal: false };
+        const parsed = parseJsonSafely(outputText);
+        parsed.engine = "gemini";
+        parsed.model = targetModel;
+        parsed.transport = "generate_content";
+        return { ok: true, parsed };
+      } catch (err) {
+        const isCancel = /Đã hủy/.test(err.message || "");
+        return { ok: false, errMsg: err.message || "Lỗi mạng", fatal: isCancel };
       }
-      const outputText = (gcJson.candidates?.[0]?.content?.parts || [])
-        .map((p) => p.text || "")
-        .join("")
-        .trim();
-      if (!outputText) return { ok: false, errMsg: "Gemini API trả về nội dung trống." };
-      const parsed = parseJsonSafely(outputText);
-      parsed.engine = "gemini";
-      parsed.model = targetModel;
-      return { ok: true, parsed };
     }
 
-    // 1. Try chosen model via Interactions API
-    const first = await tryInteractions(chosenModel);
-    if (first.ok) return first.parsed;
-    if (first.fatal) throw new Error(first.errMsg);
+    function saveWinningRoute(parsed) {
+      state.settings.model = parsed.model;
+      state.settings.transport = parsed.transport || "";
+      persistSettings();
+      return parsed;
+    }
 
-    // 2. Auto-discover models enabled on the user's API key (fast <1s call)
+    // Fast path: if we already know which transport worked last time, try it FIRST immediately!
+    if (state.settings.transport === "generate_content") {
+      const fastGc = await tryGenerateContent(chosenModel);
+      if (fastGc.ok) return saveWinningRoute(fastGc.parsed);
+      if (fastGc.fatal) throw new Error(fastGc.errMsg);
+    } else if (state.settings.transport === "interactions_v1beta") {
+      const fastBeta = await tryInteractionsEndpoint(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        "interactions_v1beta",
+        chosenModel
+      );
+      if (fastBeta.ok) return saveWinningRoute(fastBeta.parsed);
+      if (fastBeta.fatal) throw new Error(fastBeta.errMsg);
+    }
+
+    // Standard order: v1/interactions -> v1beta/interactions -> discover + generateContent
+    const v1 = await tryInteractionsEndpoint(
+      "https://generativelanguage.googleapis.com/v1/interactions",
+      "interactions_v1",
+      chosenModel
+    );
+    if (v1.ok) return saveWinningRoute(v1.parsed);
+    if (v1.fatal) throw new Error(v1.errMsg);
+
+    const v1b = await tryInteractionsEndpoint(
+      "https://generativelanguage.googleapis.com/v1beta/interactions",
+      "interactions_v1beta",
+      chosenModel
+    );
+    if (v1b.ok) return saveWinningRoute(v1b.parsed);
+    if (v1b.fatal) throw new Error(v1b.errMsg);
+
+    notify("Đang tìm model khả dụng trên tài khoản của bạn...");
     let available = [];
     try {
       available = await discoverAccountModels(apiKey);
     } catch (discErr) {
-      throw new Error(discErr.message || first.errMsg);
+      throw new Error(discErr.message || v1b.errMsg || v1.errMsg);
     }
 
     const picked = pickBestAvailableModel(available, chosenModel);
@@ -672,24 +723,10 @@
       populateModelSelectWithDiscovered(available, picked);
     }
 
-    if (picked !== chosenModel) {
-      const second = await tryInteractions(picked);
-      if (second.ok) {
-        state.settings.model = picked;
-        persistSettings();
-        return second.parsed;
-      }
-    }
-
-    // 3. Compatibility fallback via v1beta generateContent on discovered model
     const gc = await tryGenerateContent(picked);
-    if (gc.ok) {
-      state.settings.model = picked;
-      persistSettings();
-      return gc.parsed;
-    }
+    if (gc.ok) return saveWinningRoute(gc.parsed);
 
-    throw new Error(gc.errMsg || first.errMsg);
+    throw new Error(gc.errMsg || v1b.errMsg || v1.errMsg);
   }
 
   async function runRewrite(forceLocal = false) {
@@ -738,20 +775,20 @@
 
     try {
       let data;
-      if (state.hasLocalServer) {
-        const headers = { "Content-Type": "application/json" };
-        if (state.settings.apiKey) {
-          headers["X-Gemini-Api-Key"] = state.settings.apiKey;
-        }
-        const response = await fetch("/api/rewrite", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            text,
-            context: state.context,
-            model: state.settings.model
-          })
-        });
+      if (state.hasLocalServer && !state.settings.apiKey) {
+        const response = await fetchWithTimeout(
+          "/api/rewrite",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text,
+              context: state.context,
+              model: state.settings.model
+            })
+          },
+          20000
+        );
         data = await response.json();
         if (!response.ok) {
           throw new Error(data.error || `HTTP ${response.status}`);
@@ -761,7 +798,10 @@
           text,
           state.context,
           state.settings.model,
-          state.settings.apiKey
+          state.settings.apiKey,
+          (msg) => {
+            el.loadingSub.textContent = msg;
+          }
         );
       }
       data.original = text;
@@ -991,6 +1031,9 @@
     document.querySelectorAll('input[name="engineMode"]').forEach((radio) => {
       radio.checked = radio.value === state.settings.mode;
     });
+    if (state.settings.model) {
+      populateModelSelectWithDiscovered([state.settings.model], state.settings.model);
+    }
     el.geminiModelSelect.value = state.settings.model;
     el.geminiApiKeyInput.value = state.settings.apiKey;
     el.geminiApiKeyInput.type = "password";
@@ -1020,6 +1063,11 @@
 
     el.rewriteBtn.addEventListener("click", () => runRewrite(false));
     el.fallbackLocalBtn.addEventListener("click", () => runRewrite(true));
+    el.cancelLoadingBtn.addEventListener("click", () => {
+      if (state.activeAbortController) {
+        state.activeAbortController.abort("user_cancel");
+      }
+    });
 
     el.randomBtn.addEventListener("click", () => {
       const presets = window.SAY_PRESETS || [];
@@ -1137,10 +1185,20 @@
             populateModelSelectWithDiscovered(available, picked);
           }
           el.keyTestResult.textContent = `2/2 Khóa hợp lệ! Đang thử gọi nhanh ${picked}...`;
-          const res = await callGeminiDirectFromBrowser("I very like coffee", "everyday", picked, key);
+          const res = await callGeminiDirectFromBrowser(
+            "I very like coffee",
+            "everyday",
+            picked,
+            key,
+            (msg) => {
+              el.keyTestResult.textContent = `2/2 ${msg}`;
+            }
+          );
           usedModel = res.model || picked;
         }
+        populateModelSelectWithDiscovered([usedModel], usedModel);
         el.geminiModelSelect.value = usedModel;
+        state.settings.model = usedModel;
         el.keyTestResult.textContent = `✓ Kết nối thành công với ${usedModel}! Bấm "Lưu cài đặt" để bắt đầu dùng.`;
         el.keyTestResult.className = "field-help key-status-ok";
       } catch (err) {
@@ -1153,8 +1211,12 @@
 
     el.saveSettingsBtn.addEventListener("click", () => {
       const checked = document.querySelector('input[name="engineMode"]:checked');
+      const prevModel = state.settings.model;
       state.settings.mode = checked ? checked.value : "local";
       state.settings.model = el.geminiModelSelect.value;
+      if (state.settings.model !== prevModel) {
+        state.settings.transport = "";
+      }
       state.settings.apiKey = el.geminiApiKeyInput.value.trim();
       persistSettings();
       closeSettings();
