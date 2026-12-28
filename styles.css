@@ -375,6 +375,53 @@ a:focus-visible {
   border-color: var(--border-strong);
 }
 
+.lang-toggle-btn {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  transition: all 0.15s ease;
+}
+
+.lang-toggle-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.lang-toggle-btn.vi-mode {
+  background: var(--coral-bg);
+  border-color: var(--coral-border);
+  color: var(--coral);
+}
+
+.ai-upgrade-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 15px;
+  border-radius: 12px;
+  background: var(--surface-tint);
+  border: 1px solid #BFDBFE;
+}
+
+.ai-hint-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.ai-hint-copy strong {
+  color: var(--accent-hover);
+}
+
 .icon-btn.recording {
   background: var(--coral-bg);
   color: var(--coral);
