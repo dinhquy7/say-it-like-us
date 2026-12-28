@@ -409,21 +409,55 @@
     });
   }
 
-  async function discoverAccountModels(apiKey) {
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 18000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=50", {
-        headers: { "x-goog-api-key": apiKey }
-      });
-      if (!res.ok) return [];
-      const data = await res.json();
-      const models = (data.models || [])
-        .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
-        .map((m) => String(m.name || "").replace(/^models\//, ""))
-        .filter((id) => id.startsWith("gemini-") && !/embedding|tts|image|vision|audio|live|transcribe|robotics/i.test(id));
-      return models;
-    } catch (_) {
-      return [];
+      return await fetch(url, { ...options, signal: controller.signal });
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        throw new Error(`Hết thời gian chờ (${Math.round(timeoutMs / 1000)}s) khi gọi Gemini API.`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
+  }
+
+  async function discoverAccountModels(apiKey) {
+    const res = await fetchWithTimeout(
+      "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100",
+      { headers: { "x-goog-api-key": apiKey } },
+      10000
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error?.message || `API Key không hợp lệ (HTTP ${res.status})`);
+    }
+    const models = (data.models || [])
+      .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+      .map((m) => String(m.name || "").replace(/^models\//, ""))
+      .filter((id) => id.startsWith("gemini-") && !/embedding|tts|image|vision|audio|live|transcribe|robotics|aqa/i.test(id));
+    return models;
+  }
+
+  function pickBestAvailableModel(available, preferred) {
+    if (!available || !available.length) return preferred || "gemini-helium";
+    if (preferred && available.includes(preferred)) return preferred;
+    const priorityPatterns = [
+      /^gemini-helium$/i,
+      /^gemini-4-hydrogen$/i,
+      /^gemini-4-neon$/i,
+      /^gemini-3\.5-flash-lite$/i,
+      /^gemini-3.*flash/i,
+      /^gemini-.*flash(?!.*8b)/i,
+      /^gemini-/i
+    ];
+    for (const rx of priorityPatterns) {
+      const hit = available.find((m) => rx.test(m));
+      if (hit) return hit;
+    }
+    return available[0];
   }
 
   function populateModelSelectWithDiscovered(models, activeModel) {
@@ -527,137 +561,135 @@
       }
     };
 
+    // Note: Do NOT send custom headers like Api-Revision from the browser — CORS preflight rejects them on v1beta.
     const endpoints = [
       "https://generativelanguage.googleapis.com/v1/interactions",
       "https://generativelanguage.googleapis.com/v1beta/interactions"
     ];
 
-    let raw = null;
-    let lastErr = "Không thể kết nối Gemini API.";
-    let lastStatus = 0;
-
-    for (const url of endpoints) {
-      const headers = {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey
-      };
-      if (url.includes("v1beta")) {
-        headers["Api-Revision"] = "2026-05-20";
-      }
-      const res = await fetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(payload)
-      });
-      lastStatus = res.status;
-      const json = await res.json().catch(() => ({}));
-      if (res.ok) {
-        raw = json;
-        break;
-      }
-      lastErr = json?.error?.message || `Gemini API HTTP ${res.status}`;
-      if (res.status !== 404 && res.status !== 400) {
-        break;
-      }
-    }
-
-    if (raw) {
-      const steps = raw.steps || [];
-      const textChunks = [];
-      for (let i = steps.length - 1; i >= 0; i--) {
-        const step = steps[i];
-        if (step.type !== "model_output") {
-          if (textChunks.length) break;
-          continue;
-        }
-        const joined = (step.content || [])
-          .filter((c) => c.type === "text" && c.text)
-          .map((c) => c.text)
-          .join("");
-        if (joined) textChunks.unshift(joined);
-      }
-      const outputText = textChunks.join("").trim();
-      if (!outputText) throw new Error("Gemini API returned an empty response.");
-      const parsed = parseJsonSafely(outputText);
-      parsed.engine = "gemini";
-      parsed.model = chosenModel;
-      return parsed;
-    }
-
-    // If the chosen model is not enabled on this API key yet, discover available models on the user's account
-    if (lastStatus === 404 || lastStatus === 400 || /not found|not supported|currently/i.test(lastErr)) {
-      const available = await discoverAccountModels(apiKey);
-      if (available.length > 0) {
-        const picked =
-          available.find((m) => m === chosenModel) ||
-          available.find((m) => /flash/i.test(m) && !/lite/i.test(m)) ||
-          available[0];
-        populateModelSelectWithDiscovered(available, picked);
-
-        // Retry via Interactions API first with the discovered model
-        const retryPayload = { ...payload, model: picked };
-        for (const url of endpoints) {
-          const headers = { "Content-Type": "application/json", "x-goog-api-key": apiKey };
-          if (url.includes("v1beta")) headers["Api-Revision"] = "2026-05-20";
-          const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(retryPayload) });
+    async function tryInteractions(targetModel) {
+      const reqBody = JSON.stringify({ ...payload, model: targetModel });
+      let errMsg = "Không thể kết nối Gemini Interactions API.";
+      let status = 0;
+      for (const url of endpoints) {
+        try {
+          const res = await fetchWithTimeout(
+            url,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": apiKey
+              },
+              body: reqBody
+            },
+            20000
+          );
+          status = res.status;
           const json = await res.json().catch(() => ({}));
           if (res.ok) {
             const steps = json.steps || [];
-            const outputText = steps
-              .filter((s) => s.type === "model_output")
-              .flatMap((s) => s.content || [])
-              .filter((c) => c.type === "text" && c.text)
-              .map((c) => c.text)
-              .join("")
-              .trim();
+            const textChunks = [];
+            for (let i = steps.length - 1; i >= 0; i--) {
+              const step = steps[i];
+              if (step.type !== "model_output") {
+                if (textChunks.length) break;
+                continue;
+              }
+              const joined = (step.content || [])
+                .filter((c) => c.type === "text" && c.text)
+                .map((c) => c.text)
+                .join("");
+              if (joined) textChunks.unshift(joined);
+            }
+            const outputText = textChunks.join("").trim();
             if (outputText) {
               const parsed = parseJsonSafely(outputText);
               parsed.engine = "gemini";
-              parsed.model = picked;
-              state.settings.model = picked;
-              persistSettings();
-              return parsed;
+              parsed.model = targetModel;
+              return { ok: true, parsed };
             }
           }
+          errMsg = json?.error?.message || `Gemini API HTTP ${res.status}`;
+          if (res.status === 401 || res.status === 403 || res.status === 429) {
+            return { ok: false, status, errMsg, fatal: true };
+          }
+        } catch (err) {
+          errMsg = err.message || errMsg;
         }
+      }
+      return { ok: false, status, errMsg, fatal: false };
+    }
 
-        // Compatibility fallback if the key's account only has classic generateContent enabled
-        const gcRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(picked)}:generateContent`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemInstruction }] },
-              contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-              generationConfig: {
-                responseMimeType: "application/json",
-                responseSchema: schema,
-                maxOutputTokens: 1800
-              }
-            })
-          }
-        );
-        const gcJson = await gcRes.json().catch(() => ({}));
-        if (gcRes.ok) {
-          const outputText = (gcJson.candidates?.[0]?.content?.parts || [])
-            .map((p) => p.text || "")
-            .join("")
-            .trim();
-          if (outputText) {
-            const parsed = parseJsonSafely(outputText);
-            parsed.engine = "gemini";
-            parsed.model = picked;
-            state.settings.model = picked;
-            persistSettings();
-            return parsed;
-          }
-        }
-        lastErr = gcJson?.error?.message || lastErr;
+    async function tryGenerateContent(targetModel) {
+      const gcRes = await fetchWithTimeout(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              responseSchema: schema,
+              maxOutputTokens: 1800
+            }
+          })
+        },
+        20000
+      );
+      const gcJson = await gcRes.json().catch(() => ({}));
+      if (!gcRes.ok) {
+        return { ok: false, errMsg: gcJson?.error?.message || `Gemini API HTTP ${gcRes.status}` };
+      }
+      const outputText = (gcJson.candidates?.[0]?.content?.parts || [])
+        .map((p) => p.text || "")
+        .join("")
+        .trim();
+      if (!outputText) return { ok: false, errMsg: "Gemini API trả về nội dung trống." };
+      const parsed = parseJsonSafely(outputText);
+      parsed.engine = "gemini";
+      parsed.model = targetModel;
+      return { ok: true, parsed };
+    }
+
+    // 1. Try chosen model via Interactions API
+    const first = await tryInteractions(chosenModel);
+    if (first.ok) return first.parsed;
+    if (first.fatal) throw new Error(first.errMsg);
+
+    // 2. Auto-discover models enabled on the user's API key (fast <1s call)
+    let available = [];
+    try {
+      available = await discoverAccountModels(apiKey);
+    } catch (discErr) {
+      throw new Error(discErr.message || first.errMsg);
+    }
+
+    const picked = pickBestAvailableModel(available, chosenModel);
+    if (available.length) {
+      populateModelSelectWithDiscovered(available, picked);
+    }
+
+    if (picked !== chosenModel) {
+      const second = await tryInteractions(picked);
+      if (second.ok) {
+        state.settings.model = picked;
+        persistSettings();
+        return second.parsed;
       }
     }
 
-    throw new Error(lastErr);
+    // 3. Compatibility fallback via v1beta generateContent on discovered model
+    const gc = await tryGenerateContent(picked);
+    if (gc.ok) {
+      state.settings.model = picked;
+      persistSettings();
+      return gc.parsed;
+    }
+
+    throw new Error(gc.errMsg || first.errMsg);
   }
 
   async function runRewrite(forceLocal = false) {
@@ -1084,25 +1116,31 @@
         return;
       }
       el.testKeyBtn.disabled = true;
-      el.keyTestResult.textContent = `Đang kiểm tra kết nối tới ${model}...`;
+      el.keyTestResult.textContent = "1/2 Đang xác thực API Key & tải danh sách model...";
       el.keyTestResult.className = "field-help";
       try {
         let usedModel = model;
-        if (state.hasLocalServer) {
-          const headers = { "Content-Type": "application/json" };
-          if (key) headers["X-Gemini-Api-Key"] = key;
-          const r = await fetch("/api/rewrite", {
+        if (state.hasLocalServer && !key) {
+          const r = await fetchWithTimeout("/api/rewrite", {
             method: "POST",
-            headers,
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ text: "I very like coffee", context: "everyday", model })
-          });
+          }, 20000);
           const j = await r.json();
           if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
           usedModel = j.model || model;
         } else {
-          const res = await callGeminiDirectFromBrowser("I very like coffee", "everyday", model, key);
-          usedModel = res.model || model;
+          // Fast step 1: validate key & discover enabled models (<1s)
+          const available = await discoverAccountModels(key);
+          const picked = pickBestAvailableModel(available, model);
+          if (available.length) {
+            populateModelSelectWithDiscovered(available, picked);
+          }
+          el.keyTestResult.textContent = `2/2 Khóa hợp lệ! Đang thử gọi nhanh ${picked}...`;
+          const res = await callGeminiDirectFromBrowser("I very like coffee", "everyday", picked, key);
+          usedModel = res.model || picked;
         }
+        el.geminiModelSelect.value = usedModel;
         el.keyTestResult.textContent = `✓ Kết nối thành công với ${usedModel}! Bấm "Lưu cài đặt" để bắt đầu dùng.`;
         el.keyTestResult.className = "field-help key-status-ok";
       } catch (err) {
