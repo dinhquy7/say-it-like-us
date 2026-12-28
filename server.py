@@ -142,11 +142,45 @@ def extract_output_text(interaction: dict) -> str:
     return "".join(chunks).strip()
 
 
+def discover_account_models(api_key: str) -> list[str]:
+    req = urllib.request.Request(
+        "https://generativelanguage.googleapis.com/v1beta/models?pageSize=50",
+        headers={"x-goog-api-key": api_key},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        out = []
+        for m in data.get("models") or []:
+            methods = m.get("supportedGenerationMethods") or []
+            if "generateContent" not in methods:
+                continue
+            mid = str(m.get("name") or "").removeprefix("models/")
+            if mid.startswith("gemini-") and not any(
+                skip in mid.lower()
+                for skip in ("embedding", "tts", "image", "vision", "audio", "live", "transcribe", "robotics")
+            ):
+                out.append(mid)
+        return out
+    except Exception:
+        return []
+
+
+def parse_json_clean(text: str) -> dict:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.split("\n", 1)[-1]
+        if cleaned.endswith("```"):
+            cleaned = cleaned[:-3]
+    return json.loads(cleaned.strip())
+
+
 def call_gemini_rewrite(text: str, context: str, model: str, api_key: str) -> dict:
-    chosen_model = model if model in ALLOWED_MODELS else "gemini-helium"
+    chosen_model = model if (model in ALLOWED_MODELS or model.startswith("gemini-")) else "gemini-helium"
     user_prompt = (
         f"Context/Situation: {context}\n"
-        f"Original awkward English sentence(s):\n\"\"\"\n{text}\n\"\"\"\n\n"
+        f"User input (may be broken English, Vietnamese, or mixed):\n\"\"\"\n{text}\n\"\"\"\n\n"
         "Convert this into realistic everyday American English across all 4 variants "
         "(everyday, casual, workplace, texting) and explain every key grammar/vocab fix in Vietnamese."
     )
@@ -167,6 +201,7 @@ def call_gemini_rewrite(text: str, context: str, model: str, api_key: str) -> di
 
     raw = None
     last_error = "Unable to contact Gemini API"
+    last_code = 0
     for endpoint in GEMINI_ENDPOINTS:
         headers = {
             "Content-Type": "application/json",
@@ -185,6 +220,7 @@ def call_gemini_rewrite(text: str, context: str, model: str, api_key: str) -> di
                 raw = resp.read().decode("utf-8")
                 break
         except urllib.error.HTTPError as exc:
+            last_code = exc.code
             err_body = exc.read().decode("utf-8", errors="replace")
             try:
                 err_json = json.loads(err_body)
@@ -197,18 +233,52 @@ def call_gemini_rewrite(text: str, context: str, model: str, api_key: str) -> di
         except urllib.error.URLError as exc:
             raise RuntimeError(f"Network error contacting Gemini API: {exc.reason}") from exc
 
-    if raw is None:
-        raise RuntimeError(last_error)
+    if raw is not None:
+        interaction = json.loads(raw)
+        output_text = extract_output_text(interaction)
+        if not output_text:
+            raise RuntimeError("Gemini API returned an empty response.")
+        parsed = parse_json_clean(output_text)
+        parsed["engine"] = "gemini"
+        parsed["model"] = chosen_model
+        return parsed
 
-    interaction = json.loads(raw)
-    output_text = extract_output_text(interaction)
-    if not output_text:
-        raise RuntimeError("Gemini API returned an empty response.")
+    # If the chosen model is unavailable on this key, auto-discover an available model on the account
+    if last_code in (400, 404):
+        available = discover_account_models(api_key)
+        if available:
+            picked = next((m for m in available if "flash" in m.lower() and "lite" not in m.lower()), available[0])
+            gc_url = f"https://generativelanguage.googleapis.com/v1beta/models/{picked}:generateContent"
+            gc_payload = {
+                "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
+                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                "generationConfig": {
+                    "responseMimeType": "application/json",
+                    "responseSchema": REWRITE_SCHEMA,
+                    "maxOutputTokens": 1800,
+                },
+            }
+            gc_req = urllib.request.Request(
+                gc_url,
+                data=json.dumps(gc_payload).encode("utf-8"),
+                headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(gc_req, timeout=35) as resp:
+                    gc_data = json.loads(resp.read().decode("utf-8"))
+                parts = gc_data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                output_text = "".join(p.get("text", "") for p in parts).strip()
+                if output_text:
+                    parsed = parse_json_clean(output_text)
+                    parsed["engine"] = "gemini"
+                    parsed["model"] = picked
+                    return parsed
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                last_error = f"Gemini API HTTP {exc.code}: {err_body}"
 
-    parsed = json.loads(output_text)
-    parsed["engine"] = "gemini"
-    parsed["model"] = chosen_model
-    return parsed
+    raise RuntimeError(last_error)
 
 
 class AppHandler(SimpleHTTPRequestHandler):
