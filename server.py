@@ -29,98 +29,47 @@ ALLOWED_MODELS = {"gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-3
 REWRITE_SCHEMA = {
     "type": "object",
     "properties": {
-        "original_score": {
-            "type": "integer",
-            "description": "Naturalness score of the user's original English sentence on a 0-100 scale."
-        },
-        "rewritten_score": {
-            "type": "integer",
-            "description": "Naturalness score of the everyday American rewrite on a 0-100 scale (typically 92-99)."
-        },
-        "detected_issue_summary_vi": {
-            "type": "string",
-            "description": "One concise Vietnamese sentence summarizing the main reason the original sounded unnatural to Americans."
-        },
+        "original_score": {"type": "integer"},
+        "rewritten_score": {"type": "integer"},
+        "detected_issue_summary_vi": {"type": "string"},
         "variants": {
             "type": "object",
             "properties": {
-                "everyday": {
-                    "type": "string",
-                    "description": "Natural, realistic everyday American English — what a native US speaker actually says."
-                },
-                "casual": {
-                    "type": "string",
-                    "description": "Relaxed spoken American English with friends (contractions, phrasal verbs, mild natural slang)."
-                },
-                "workplace": {
-                    "type": "string",
-                    "description": "Polite, warm, natural American workplace English (not stiff textbook formality)."
-                },
-                "texting": {
-                    "type": "string",
-                    "description": "Short, natural American text/DM/Slack version."
-                }
+                "everyday": {"type": "string"},
+                "casual": {"type": "string"},
+                "workplace": {"type": "string"},
+                "texting": {"type": "string"},
             },
-            "required": ["everyday", "casual", "workplace", "texting"]
+            "required": ["everyday", "casual", "workplace", "texting"],
         },
-        "changes": {
-            "type": "array",
-            "description": "Key vocabulary, grammar, and naturalness fixes made between the original and the everyday American version.",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "category": {
-                        "type": "string",
-                        "enum": ["grammar", "vocab", "naturalness", "phrasal_verb"]
-                    },
-                    "from": {"type": "string", "description": "Awkward word or phrase from original."},
-                    "to": {"type": "string", "description": "Natural American replacement."},
-                    "explanation_vi": {
-                        "type": "string",
-                        "description": "Clear, practical Vietnamese explanation of why Americans say it this way."
-                    }
-                },
-                "required": ["category", "from", "to", "explanation_vi"]
-            }
+        "saigon_vi": {
+            "type": "object",
+            "properties": {
+                "everyday": {"type": "string"},
+                "casual": {"type": "string"},
+                "workplace": {"type": "string"},
+                "texting": {"type": "string"},
+            },
+            "required": ["everyday", "casual", "workplace", "texting"],
         },
-        "takeaways": {
-            "type": "array",
-            "description": "2 to 3 reusable everyday American chunks or idioms from the rewrite.",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "phrase": {"type": "string"},
-                    "meaning_vi": {"type": "string"},
-                    "example": {"type": "string"}
-                },
-                "required": ["phrase", "meaning_vi", "example"]
-            }
-        },
-        "cultural_tip_vi": {
-            "type": "string",
-            "description": "Short practical tip in Vietnamese about tone, delivery, or real-life US context."
-        }
     },
     "required": [
         "original_score",
         "rewritten_score",
         "detected_issue_summary_vi",
         "variants",
-        "changes",
-        "takeaways",
-        "cultural_tip_vi"
-    ]
+        "saigon_vi",
+    ],
 }
 
 SYSTEM_INSTRUCTION = """You are an American English coach who helps Vietnamese speakers turn awkward/broken English, Vietnamese sentences, or mixed Viet-Eng into genuinely natural, everyday American English.
 
 Rules:
-1. Preserve the user's exact intended meaning — never invent unrelated facts. If the input is in Vietnamese or mixed Viet-Eng, translate and naturally localize it into everyday US English.
-2. Sound like a real person living in the US today (California / New York / Midwest everyday speech), NOT a stiff IELTS essay or British textbook.
-3. Fix grammar errors, articles, prepositions, word order, and Chinglish/Vietlish literal translations ("open the light" -> "turn on the light", "very like" -> "really like / love", "wait me" -> "wait for me").
-4. Prefer natural contractions (I'm, don't, didn't, it's, let's) and common American phrasing (grab coffee, stuck in traffic, heads up, figure out, sounds good).
-5. Write all explanations (`detected_issue_summary_vi`, `explanation_vi`, `meaning_vi`, `cultural_tip_vi`) in clear, friendly, modern Vietnamese.
-6. Return ONLY valid JSON matching the requested schema."""
+1. Preserve the user's exact intended meaning across all 4 variants (everyday, casual, workplace, texting).
+2. Sound like a real person living in the US today — natural contractions and everyday idioms.
+3. For `saigon_vi`, translate EACH of the 4 English variants into warm, natural everyday Southern Vietnamese as spoken in Saigon (miền Nam Sài Gòn — natural phrasing like 'hông', 'nha', 'nghen', 'nè', 'xíu', 'tụi nó', 'quá trời', 'giùm', 'á' matching each variant's tone naturally).
+4. Keep `detected_issue_summary_vi` to 1 short crisp Vietnamese sentence.
+5. Return ONLY valid JSON matching the requested schema."""
 
 
 def extract_output_text(interaction: dict) -> str:
