@@ -44,6 +44,7 @@
     rewriteBtn: document.getElementById("rewriteBtn"),
     randomBtn: document.getElementById("randomBtn"),
     clearBtn: document.getElementById("clearBtn"),
+    pasteBtn: document.getElementById("pasteBtn"),
     micLangBtn: document.getElementById("micLangBtn"),
     micBtn: document.getElementById("micBtn"),
 
@@ -152,19 +153,41 @@
     }
   }
 
+  function formatShortModelLabel(model) {
+    const m = String(model || "").toLowerCase();
+    if (m.includes("3.5-flash-lite")) return "Flash 3.5 Lite";
+    if (m.includes("helium")) return "Gemini Helium";
+    if (m.includes("neon")) return "Gemini Neon";
+    if (m.includes("carbon")) return "Gemini Carbon";
+    if (m.includes("flash")) return model.replace(/^gemini-/i, "Gemini ");
+    return model || "Gemini AI";
+  }
+
   function updateEnginePill() {
+    const isMobile = window.matchMedia && window.matchMedia("(max-width: 600px)").matches;
     if (state.settings.mode === "gemini") {
       el.engineDot.classList.add("gemini");
-      el.engineLabel.textContent = `Gemini AI · ${state.settings.model}`;
+      el.engineLabel.textContent = isMobile
+        ? formatShortModelLabel(state.settings.model)
+        : `Gemini AI · ${state.settings.model}`;
     } else {
       el.engineDot.classList.remove("gemini");
-      el.engineLabel.textContent = "Free Smart Engine";
+      el.engineLabel.textContent = isMobile ? "Free Engine" : "Free Smart Engine";
     }
+  }
+
+  function autoResizeTextarea() {
+    const ta = el.sourceInput;
+    if (!ta) return;
+    ta.style.height = "auto";
+    const maxH = window.innerWidth <= 600 ? 220 : 320;
+    ta.style.height = `${Math.min(ta.scrollHeight, maxH)}px`;
   }
 
   function updateCharCount() {
     const len = el.sourceInput.value.length;
     el.charCount.textContent = `${len} / 800 ký tự`;
+    autoResizeTextarea();
   }
 
   function syncToneTabs() {
@@ -913,6 +936,26 @@
       updateCharCount();
       el.sourceInput.focus();
     });
+
+    if (el.pasteBtn) {
+      el.pasteBtn.addEventListener("click", async () => {
+        try {
+          const text = await navigator.clipboard.readText();
+          if (text && text.trim()) {
+            el.sourceInput.value = text.trim().slice(0, 800);
+            updateCharCount();
+            showToast("Đã dán câu từ clipboard!");
+          } else {
+            showToast("Clipboard đang trống.");
+          }
+        } catch (_) {
+          el.sourceInput.focus();
+          showToast("Hãy nhấn giữ vào ô nhập và chọn Dán (Paste).");
+        }
+      });
+    }
+
+    window.addEventListener("resize", updateEnginePill);
 
     el.micLangBtn.addEventListener("click", () => {
       state.micLang = state.micLang === "en-US" ? "vi-VN" : "en-US";
