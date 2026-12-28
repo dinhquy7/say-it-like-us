@@ -195,7 +195,8 @@ def call_gemini_rewrite(text: str, context: str, model: str, api_key: str) -> di
             "schema": REWRITE_SCHEMA,
         },
         "generation_config": {
-            "max_output_tokens": 1800,
+            "thinking_level": "minimal" if ("lite" in chosen_model or "3.6-flash" in chosen_model) else "low",
+            "max_output_tokens": 1600,
         },
     }
 
