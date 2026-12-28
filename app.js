@@ -409,6 +409,49 @@
     });
   }
 
+  async function discoverAccountModels(apiKey) {
+    try {
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=50", {
+        headers: { "x-goog-api-key": apiKey }
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      const models = (data.models || [])
+        .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+        .map((m) => String(m.name || "").replace(/^models\//, ""))
+        .filter((id) => id.startsWith("gemini-") && !/embedding|tts|image|vision|audio|live|transcribe|robotics/i.test(id));
+      return models;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function populateModelSelectWithDiscovered(models, activeModel) {
+    if (!models || !models.length) return;
+    const existing = new Set(Array.from(el.geminiModelSelect.options).map((o) => o.value));
+    models.forEach((id) => {
+      if (!existing.has(id)) {
+        const opt = document.createElement("option");
+        opt.value = id;
+        opt.textContent = `${id} (Có sẵn trên tài khoản của bạn)`;
+        el.geminiModelSelect.appendChild(opt);
+        existing.add(id);
+      }
+    });
+    if (activeModel && existing.has(activeModel)) {
+      el.geminiModelSelect.value = activeModel;
+    }
+  }
+
+  function parseJsonSafely(text) {
+    const cleaned = String(text || "")
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+    return JSON.parse(cleaned);
+  }
+
   async function callGeminiDirectFromBrowser(text, context, model, apiKey) {
     const schema = {
       type: "object",
@@ -464,11 +507,15 @@
       ]
     };
 
+    const systemInstruction =
+      "You are an American English coach helping Vietnamese speakers turn awkward English, broken English, OR Vietnamese (or mixed Viet-Eng) sentences into realistic, natural everyday American English. Always output natural US English in all 4 variants, preserve the exact intended meaning, prefer natural contractions and American idioms, and write all Vietnamese explanation fields in clear modern Vietnamese. Return ONLY valid JSON matching the schema.";
+    const userPrompt = `Context: ${context}\nUser input (may be broken English, Vietnamese, or mixed):\n"""\n${text}\n"""\nConvert into realistic everyday American English across all 4 variants and explain each grammar/vocab upgrade in Vietnamese.`;
+
+    const chosenModel = model || "gemini-helium";
     const payload = {
-      model: model || "gemini-helium",
-      system_instruction:
-        "You are an American English coach helping Vietnamese speakers turn awkward English, broken English, OR Vietnamese (or mixed Viet-Eng) sentences into realistic, natural everyday American English. Always output natural US English in all 4 variants, preserve the exact intended meaning, prefer natural contractions and American idioms, and write all Vietnamese explanation fields in clear modern Vietnamese. Return ONLY valid JSON matching the schema.",
-      input: `Context: ${context}\nUser input (may be broken English, Vietnamese, or mixed):\n"""\n${text}\n"""\nConvert into realistic everyday American English across all 4 variants and explain each grammar/vocab upgrade in Vietnamese.`,
+      model: chosenModel,
+      system_instruction: systemInstruction,
+      input: userPrompt,
       store: false,
       response_format: {
         type: "text",
@@ -487,6 +534,8 @@
 
     let raw = null;
     let lastErr = "Không thể kết nối Gemini API.";
+    let lastStatus = 0;
+
     for (const url of endpoints) {
       const headers = {
         "Content-Type": "application/json",
@@ -500,6 +549,7 @@
         headers,
         body: JSON.stringify(payload)
       });
+      lastStatus = res.status;
       const json = await res.json().catch(() => ({}));
       if (res.ok) {
         raw = json;
@@ -510,29 +560,104 @@
         break;
       }
     }
-    if (!raw) {
-      throw new Error(lastErr);
-    }
-    const steps = raw.steps || [];
-    const textChunks = [];
-    for (let i = steps.length - 1; i >= 0; i--) {
-      const step = steps[i];
-      if (step.type !== "model_output") {
-        if (textChunks.length) break;
-        continue;
+
+    if (raw) {
+      const steps = raw.steps || [];
+      const textChunks = [];
+      for (let i = steps.length - 1; i >= 0; i--) {
+        const step = steps[i];
+        if (step.type !== "model_output") {
+          if (textChunks.length) break;
+          continue;
+        }
+        const joined = (step.content || [])
+          .filter((c) => c.type === "text" && c.text)
+          .map((c) => c.text)
+          .join("");
+        if (joined) textChunks.unshift(joined);
       }
-      const joined = (step.content || [])
-        .filter((c) => c.type === "text" && c.text)
-        .map((c) => c.text)
-        .join("");
-      if (joined) textChunks.unshift(joined);
+      const outputText = textChunks.join("").trim();
+      if (!outputText) throw new Error("Gemini API returned an empty response.");
+      const parsed = parseJsonSafely(outputText);
+      parsed.engine = "gemini";
+      parsed.model = chosenModel;
+      return parsed;
     }
-    const outputText = textChunks.join("").trim();
-    if (!outputText) throw new Error("Gemini API returned an empty response.");
-    const parsed = JSON.parse(outputText);
-    parsed.engine = "gemini";
-    parsed.model = model || "gemini-helium";
-    return parsed;
+
+    // If the chosen model is not enabled on this API key yet, discover available models on the user's account
+    if (lastStatus === 404 || lastStatus === 400 || /not found|not supported|currently/i.test(lastErr)) {
+      const available = await discoverAccountModels(apiKey);
+      if (available.length > 0) {
+        const picked =
+          available.find((m) => m === chosenModel) ||
+          available.find((m) => /flash/i.test(m) && !/lite/i.test(m)) ||
+          available[0];
+        populateModelSelectWithDiscovered(available, picked);
+
+        // Retry via Interactions API first with the discovered model
+        const retryPayload = { ...payload, model: picked };
+        for (const url of endpoints) {
+          const headers = { "Content-Type": "application/json", "x-goog-api-key": apiKey };
+          if (url.includes("v1beta")) headers["Api-Revision"] = "2026-05-20";
+          const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(retryPayload) });
+          const json = await res.json().catch(() => ({}));
+          if (res.ok) {
+            const steps = json.steps || [];
+            const outputText = steps
+              .filter((s) => s.type === "model_output")
+              .flatMap((s) => s.content || [])
+              .filter((c) => c.type === "text" && c.text)
+              .map((c) => c.text)
+              .join("")
+              .trim();
+            if (outputText) {
+              const parsed = parseJsonSafely(outputText);
+              parsed.engine = "gemini";
+              parsed.model = picked;
+              state.settings.model = picked;
+              persistSettings();
+              return parsed;
+            }
+          }
+        }
+
+        // Compatibility fallback if the key's account only has classic generateContent enabled
+        const gcRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(picked)}:generateContent`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemInstruction }] },
+              contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+              generationConfig: {
+                responseMimeType: "application/json",
+                responseSchema: schema,
+                maxOutputTokens: 1800
+              }
+            })
+          }
+        );
+        const gcJson = await gcRes.json().catch(() => ({}));
+        if (gcRes.ok) {
+          const outputText = (gcJson.candidates?.[0]?.content?.parts || [])
+            .map((p) => p.text || "")
+            .join("")
+            .trim();
+          if (outputText) {
+            const parsed = parseJsonSafely(outputText);
+            parsed.engine = "gemini";
+            parsed.model = picked;
+            state.settings.model = picked;
+            persistSettings();
+            return parsed;
+          }
+        }
+        lastErr = gcJson?.error?.message || lastErr;
+      }
+    }
+
+    throw new Error(lastErr);
   }
 
   async function runRewrite(forceLocal = false) {
@@ -948,13 +1073,13 @@
       const key = el.geminiApiKeyInput.value.trim();
       const model = el.geminiModelSelect.value;
       if (!key && !state.hasEnvApiKey) {
-        el.keyTestResult.textContent = "Hãy dán Gemini API Key (bắt đầu bằng AIza...) trước khi kiểm tra.";
+        el.keyTestResult.textContent = "Hãy dán Gemini API Key (bắt đầu bằng AQ.... hoặc AIza...) trước khi kiểm tra.";
         el.keyTestResult.className = "field-help key-status-err";
         return;
       }
-      if (key && !key.startsWith("AIza")) {
+      if (key && !key.startsWith("AIza") && !key.startsWith("AQ.")) {
         el.keyTestResult.textContent =
-          "Cảnh báo: Key không bắt đầu bằng 'AIza...' — có thể trình duyệt đã tự điền nhầm mật khẩu của bạn.";
+          "Cảnh báo: Key không bắt đầu bằng 'AQ.' hoặc 'AIza' — hãy kiểm tra xem trình duyệt có tự điền nhầm mật khẩu không.";
         el.keyTestResult.className = "field-help key-status-err";
         return;
       }
@@ -962,6 +1087,7 @@
       el.keyTestResult.textContent = `Đang kiểm tra kết nối tới ${model}...`;
       el.keyTestResult.className = "field-help";
       try {
+        let usedModel = model;
         if (state.hasLocalServer) {
           const headers = { "Content-Type": "application/json" };
           if (key) headers["X-Gemini-Api-Key"] = key;
@@ -972,10 +1098,12 @@
           });
           const j = await r.json();
           if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+          usedModel = j.model || model;
         } else {
-          await callGeminiDirectFromBrowser("I very like coffee", "everyday", model, key);
+          const res = await callGeminiDirectFromBrowser("I very like coffee", "everyday", model, key);
+          usedModel = res.model || model;
         }
-        el.keyTestResult.textContent = `✓ Kết nối thành công với ${model}! Bấm "Lưu cài đặt" để bắt đầu dùng.`;
+        el.keyTestResult.textContent = `✓ Kết nối thành công với ${usedModel}! Bấm "Lưu cài đặt" để bắt đầu dùng.`;
         el.keyTestResult.className = "field-help key-status-ok";
       } catch (err) {
         el.keyTestResult.textContent = `✗ Lỗi API: ${err.message}`;
