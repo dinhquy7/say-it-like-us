@@ -35,6 +35,7 @@
     hasEnvApiKey: false,
     recognition: null,
     isRecording: false,
+    micLang: "en-US",
     settings: {
       mode: "local",
       model: "gemini-helium",
@@ -51,6 +52,7 @@
     rewriteBtn: document.getElementById("rewriteBtn"),
     randomBtn: document.getElementById("randomBtn"),
     clearBtn: document.getElementById("clearBtn"),
+    micLangBtn: document.getElementById("micLangBtn"),
     micBtn: document.getElementById("micBtn"),
     exampleChips: document.getElementById("exampleChips"),
     historySection: document.getElementById("historySection"),
@@ -79,6 +81,8 @@
     saveBtnLabel: document.getElementById("saveBtnLabel"),
 
     diffContainer: document.getElementById("diffContainer"),
+    aiUpgradeHint: document.getElementById("aiUpgradeHint"),
+    openAiFromHintBtn: document.getElementById("openAiFromHintBtn"),
     changesCount: document.getElementById("changesCount"),
     changesList: document.getElementById("changesList"),
     takeawaysList: document.getElementById("takeawaysList"),
@@ -276,6 +280,7 @@
     el.engineTag.textContent =
       result.engine === "gemini" ? `Gemini · ${result.model}` : result.model || "Local Smart Engine";
     el.rewrittenSentence.textContent = activeText;
+    el.aiUpgradeHint.classList.toggle("hidden", !result.noRealChange);
 
     renderDiff(result.original || state.lastInput, activeText);
     updateSaveButtonState();
@@ -462,8 +467,8 @@
     const payload = {
       model: model || "gemini-helium",
       system_instruction:
-        "You are an American English coach helping Vietnamese speakers turn awkward or literal English into realistic, natural everyday American English. Preserve meaning, prefer natural contractions and American idioms, and write all Vietnamese explanation fields in clear modern Vietnamese. Return ONLY valid JSON matching the schema.",
-      input: `Context: ${context}\nOriginal awkward English:\n"""\n${text}\n"""\nRewrite into realistic everyday American English across all 4 variants and explain each grammar/vocab fix in Vietnamese.`,
+        "You are an American English coach helping Vietnamese speakers turn awkward English, broken English, OR Vietnamese (or mixed Viet-Eng) sentences into realistic, natural everyday American English. Always output natural US English in all 4 variants, preserve the exact intended meaning, prefer natural contractions and American idioms, and write all Vietnamese explanation fields in clear modern Vietnamese. Return ONLY valid JSON matching the schema.",
+      input: `Context: ${context}\nUser input (may be broken English, Vietnamese, or mixed):\n"""\n${text}\n"""\nConvert into realistic everyday American English across all 4 variants and explain each grammar/vocab upgrade in Vietnamese.`,
       store: false,
       response_format: {
         type: "text",
@@ -654,20 +659,25 @@
       return;
     }
     const rec = new SR();
-    rec.lang = "en-US";
+    rec.lang = state.micLang;
     rec.interimResults = false;
     rec.maxAlternatives = 1;
     state.recognition = rec;
     state.isRecording = true;
     el.micBtn.classList.add("recording");
-    showToast("Đang nghe tiếng Anh... Hãy nói câu của bạn.");
+    showToast(
+      state.micLang === "vi-VN"
+        ? "Đang nghe tiếng Việt... Hãy nói câu của bạn."
+        : "Đang nghe tiếng Anh... Hãy nói câu của bạn."
+    );
 
     rec.onresult = (event) => {
       const transcript = event.results?.[0]?.[0]?.transcript || "";
       if (transcript) {
         el.sourceInput.value = transcript;
         updateCharCount();
-        showToast("Đã nhận giọng nói!");
+        showToast("Đã nhận giọng nói — đang chuyển sang chuẩn Mỹ!");
+        runRewrite(false);
       }
     };
     rec.onerror = () => {
@@ -871,7 +881,20 @@
       el.sourceInput.focus();
     });
 
+    el.micLangBtn.addEventListener("click", () => {
+      state.micLang = state.micLang === "en-US" ? "vi-VN" : "en-US";
+      const isVi = state.micLang === "vi-VN";
+      el.micLangBtn.textContent = isVi ? "VI" : "EN";
+      el.micLangBtn.classList.toggle("vi-mode", isVi);
+      el.micLangBtn.setAttribute(
+        "aria-label",
+        isVi ? "Ngôn ngữ micro hiện tại: Tiếng Việt" : "Ngôn ngữ micro hiện tại: Tiếng Anh"
+      );
+      showToast(isVi ? "Micro đã chuyển sang nhận Tiếng Việt" : "Micro đã chuyển sang nhận Tiếng Anh");
+    });
+
     el.micBtn.addEventListener("click", toggleDictation);
+    el.openAiFromHintBtn.addEventListener("click", openSettings);
 
     document.querySelectorAll(".context-chip").forEach((chip) => {
       chip.addEventListener("click", () => {
