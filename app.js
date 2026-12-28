@@ -1,0 +1,919 @@
+/**
+ * SayItLikeUS — Interactive Studio Controller
+ */
+
+(function () {
+  "use strict";
+
+  const STORAGE_KEYS = {
+    saved: "sayitlikeus_saved_v1",
+    history: "sayitlikeus_history_v1",
+    settings: "sayitlikeus_settings_v1"
+  };
+
+  const TONE_LABELS = {
+    everyday: "Đời sống hàng ngày (Everyday US)",
+    casual: "Thân mật / Nói chuyện bạn bè (Casual)",
+    workplace: "Công sở Mỹ lịch sự (US Workplace)",
+    texting: "Nhắn tin / Slack nhanh (Texting)"
+  };
+
+  const CATEGORY_LABELS = {
+    grammar: "Ngữ pháp",
+    vocab: "Từ vựng Mỹ",
+    naturalness: "Tự nhiên hơn",
+    phrasal_verb: "Cụm động từ"
+  };
+
+  const state = {
+    context: "everyday",
+    activeTone: "everyday",
+    currentResult: null,
+    lastInput: "",
+    isLoading: false,
+    hasLocalServer: false,
+    hasEnvApiKey: false,
+    recognition: null,
+    isRecording: false,
+    settings: {
+      mode: "local",
+      model: "gemini-helium",
+      apiKey: ""
+    },
+    saved: [],
+    history: []
+  };
+
+  // DOM References
+  const el = {
+    sourceInput: document.getElementById("sourceInput"),
+    charCount: document.getElementById("charCount"),
+    rewriteBtn: document.getElementById("rewriteBtn"),
+    randomBtn: document.getElementById("randomBtn"),
+    clearBtn: document.getElementById("clearBtn"),
+    micBtn: document.getElementById("micBtn"),
+    exampleChips: document.getElementById("exampleChips"),
+    historySection: document.getElementById("historySection"),
+    historyList: document.getElementById("historyList"),
+    clearHistoryBtn: document.getElementById("clearHistoryBtn"),
+
+    emptyState: document.getElementById("emptyState"),
+    loadingState: document.getElementById("loadingState"),
+    loadingSub: document.getElementById("loadingSub"),
+    errorBanner: document.getElementById("errorBanner"),
+    errorText: document.getElementById("errorText"),
+    fallbackLocalBtn: document.getElementById("fallbackLocalBtn"),
+    resultView: document.getElementById("resultView"),
+
+    scoreBefore: document.getElementById("scoreBefore"),
+    scoreAfter: document.getElementById("scoreAfter"),
+    scoreBarFill: document.getElementById("scoreBarFill"),
+    issueSummary: document.getElementById("issueSummary"),
+    activeToneBadge: document.getElementById("activeToneBadge"),
+    engineTag: document.getElementById("engineTag"),
+    rewrittenSentence: document.getElementById("rewrittenSentence"),
+    speakNormalBtn: document.getElementById("speakNormalBtn"),
+    speakSlowBtn: document.getElementById("speakSlowBtn"),
+    copyBtn: document.getElementById("copyBtn"),
+    saveBtn: document.getElementById("saveBtn"),
+    saveBtnLabel: document.getElementById("saveBtnLabel"),
+
+    diffContainer: document.getElementById("diffContainer"),
+    changesCount: document.getElementById("changesCount"),
+    changesList: document.getElementById("changesList"),
+    takeawaysList: document.getElementById("takeawaysList"),
+    culturalTipText: document.getElementById("culturalTipText"),
+
+    engineStatusBtn: document.getElementById("engineStatusBtn"),
+    engineDot: document.getElementById("engineDot"),
+    engineLabel: document.getElementById("engineLabel"),
+    phrasebookBtn: document.getElementById("phrasebookBtn"),
+    savedCountBadge: document.getElementById("savedCountBadge"),
+
+    drawerBackdrop: document.getElementById("drawerBackdrop"),
+    phrasebookDrawer: document.getElementById("phrasebookDrawer"),
+    closeDrawerBtn: document.getElementById("closeDrawerBtn"),
+    phraseSearch: document.getElementById("phraseSearch"),
+    exportPhrasesBtn: document.getElementById("exportPhrasesBtn"),
+    savedList: document.getElementById("savedList"),
+
+    settingsModal: document.getElementById("settingsModal"),
+    closeSettingsBtn: document.getElementById("closeSettingsBtn"),
+    cancelSettingsBtn: document.getElementById("cancelSettingsBtn"),
+    saveSettingsBtn: document.getElementById("saveSettingsBtn"),
+    geminiConfigBox: document.getElementById("geminiConfigBox"),
+    geminiModelSelect: document.getElementById("geminiModelSelect"),
+    geminiApiKeyInput: document.getElementById("geminiApiKeyInput"),
+    envKeyNotice: document.getElementById("envKeyNotice"),
+
+    toast: document.getElementById("toast")
+  };
+
+  let toastTimer = null;
+
+  function showToast(message) {
+    el.toast.textContent = message;
+    el.toast.classList.remove("hidden");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      el.toast.classList.add("hidden");
+    }, 2400);
+  }
+
+  function loadStorage() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.saved) || "[]");
+      if (Array.isArray(saved)) state.saved = saved;
+    } catch (_) {}
+    try {
+      const history = JSON.parse(localStorage.getItem(STORAGE_KEYS.history) || "[]");
+      if (Array.isArray(history)) state.history = history;
+    } catch (_) {}
+    try {
+      const settings = JSON.parse(localStorage.getItem(STORAGE_KEYS.settings) || "null");
+      if (settings && typeof settings === "object") {
+        state.settings = { ...state.settings, ...settings };
+      }
+    } catch (_) {}
+  }
+
+  function persistSaved() {
+    localStorage.setItem(STORAGE_KEYS.saved, JSON.stringify(state.saved));
+    el.savedCountBadge.textContent = String(state.saved.length);
+  }
+
+  function persistHistory() {
+    localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(state.history.slice(0, 8)));
+    renderHistory();
+  }
+
+  function persistSettings() {
+    localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
+    updateEnginePill();
+  }
+
+  async function checkServerHealth() {
+    try {
+      const res = await fetch("/api/health");
+      if (!res.ok) return;
+      const data = await res.json();
+      state.hasLocalServer = Boolean(data.ok);
+      state.hasEnvApiKey = Boolean(data.hasEnvApiKey);
+      if (state.hasEnvApiKey) {
+        el.envKeyNotice.textContent =
+          "Server đã phát hiện biến môi trường GEMINI_API_KEY — bạn có thể để trống ô trên và dùng Gemini AI ngay.";
+      }
+    } catch (_) {
+      // Static hosting (e.g., GitHub Pages) — Local Engine & direct browser Gemini API both work
+      state.hasLocalServer = false;
+    }
+  }
+
+  function updateEnginePill() {
+    if (state.settings.mode === "gemini") {
+      el.engineDot.classList.add("gemini");
+      el.engineLabel.textContent = `Gemini AI · ${state.settings.model}`;
+    } else {
+      el.engineDot.classList.remove("gemini");
+      el.engineLabel.textContent = "Local Smart Engine";
+    }
+  }
+
+  function updateCharCount() {
+    const len = el.sourceInput.value.length;
+    el.charCount.textContent = `${len} / 800 ký tự`;
+  }
+
+  function renderExampleChips() {
+    const presets = window.SAY_PRESETS || [];
+    el.exampleChips.innerHTML = "";
+    presets.forEach((preset) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "example-chip";
+      btn.textContent = preset.chipLabel;
+      btn.addEventListener("click", () => {
+        el.sourceInput.value = preset.original;
+        updateCharCount();
+        setContext(preset.context);
+        runRewrite();
+      });
+      el.exampleChips.appendChild(btn);
+    });
+  }
+
+  function setContext(ctx) {
+    state.context = ctx;
+    document.querySelectorAll(".context-chip").forEach((chip) => {
+      const isActive = chip.dataset.context === ctx;
+      chip.classList.toggle("active", isActive);
+      chip.setAttribute("aria-checked", String(isActive));
+    });
+    // Align default tone sensibly when user picks workplace or texting context
+    if (ctx === "workplace") state.activeTone = "workplace";
+    else if (ctx === "texting") state.activeTone = "texting";
+    else if (ctx === "social") state.activeTone = "casual";
+    else state.activeTone = "everyday";
+    syncToneTabs();
+  }
+
+  function syncToneTabs() {
+    document.querySelectorAll(".tone-tab").forEach((tab) => {
+      const active = tab.dataset.tone === state.activeTone;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", String(active));
+    });
+  }
+
+  function getActiveRewrittenText() {
+    if (!state.currentResult || !state.currentResult.variants) return "";
+    return state.currentResult.variants[state.activeTone] || state.currentResult.variants.everyday || "";
+  }
+
+  function renderDiff(original, rewritten) {
+    const ops = window.SayEngine.computeWordDiff(original, rewritten);
+    el.diffContainer.innerHTML = "";
+    ops.forEach((op, idx) => {
+      const span = document.createElement("span");
+      span.className = op.type === "del" ? "diff-del" : op.type === "add" ? "diff-add" : "diff-same";
+      span.textContent = op.text;
+      el.diffContainer.appendChild(span);
+      if (idx < ops.length - 1) {
+        el.diffContainer.appendChild(document.createTextNode(" "));
+      }
+    });
+  }
+
+  function isCurrentSaved() {
+    const text = getActiveRewrittenText();
+    return state.saved.some((item) => item.rewritten === text);
+  }
+
+  function updateSaveButtonState() {
+    const saved = isCurrentSaved();
+    el.saveBtn.classList.toggle("active-saved", saved);
+    el.saveBtnLabel.textContent = saved ? "Đã lưu" : "Lưu sổ tay";
+  }
+
+  function renderResult(result) {
+    state.currentResult = result;
+    el.emptyState.classList.add("hidden");
+    el.loadingState.classList.add("hidden");
+    el.resultView.classList.remove("hidden");
+
+    syncToneTabs();
+    const activeText = getActiveRewrittenText();
+
+    el.scoreBefore.textContent = String(result.original_score ?? 45);
+    el.scoreAfter.textContent = String(result.rewritten_score ?? 96);
+    el.scoreBarFill.style.width = `${Math.min(100, Math.max(10, result.rewritten_score ?? 96))}%`;
+    el.issueSummary.textContent = result.detected_issue_summary_vi || "";
+
+    el.activeToneBadge.textContent = TONE_LABELS[state.activeTone] || TONE_LABELS.everyday;
+    el.engineTag.textContent =
+      result.engine === "gemini" ? `Gemini · ${result.model}` : result.model || "Local Smart Engine";
+    el.rewrittenSentence.textContent = activeText;
+
+    renderDiff(result.original || state.lastInput, activeText);
+    updateSaveButtonState();
+
+    // Changes Breakdown
+    const changes = result.changes || [];
+    el.changesCount.textContent = `${changes.length} điểm sửa`;
+    el.changesList.innerHTML = "";
+    changes.forEach((ch) => {
+      const li = document.createElement("li");
+      li.className = "change-item";
+
+      const top = document.createElement("div");
+      top.className = "change-top";
+
+      const cat = document.createElement("span");
+      cat.className = `cat-tag cat-${ch.category || "naturalness"}`;
+      cat.textContent = CATEGORY_LABELS[ch.category] || "Tự nhiên hơn";
+
+      const pair = document.createElement("span");
+      pair.className = "change-pair";
+
+      const fromSpan = document.createElement("span");
+      fromSpan.className = "change-from";
+      fromSpan.textContent = ch.from;
+
+      const arrow = document.createElement("span");
+      arrow.textContent = "→";
+      arrow.setAttribute("aria-hidden", "true");
+
+      const toSpan = document.createElement("span");
+      toSpan.className = "change-to";
+      toSpan.textContent = ch.to;
+
+      pair.append(fromSpan, arrow, toSpan);
+      top.append(cat, pair);
+
+      const explain = document.createElement("p");
+      explain.className = "change-explain";
+      explain.textContent = ch.explanation_vi;
+
+      li.append(top, explain);
+      el.changesList.appendChild(li);
+    });
+
+    // Takeaways
+    el.takeawaysList.innerHTML = "";
+    (result.takeaways || []).forEach((item) => {
+      const card = document.createElement("div");
+      card.className = "takeaway-card";
+
+      const phrase = document.createElement("div");
+      phrase.className = "takeaway-phrase";
+      phrase.textContent = item.phrase;
+
+      const vi = document.createElement("div");
+      vi.className = "takeaway-vi";
+      vi.textContent = item.meaning_vi;
+
+      const ex = document.createElement("div");
+      ex.className = "takeaway-ex";
+      ex.textContent = `“${item.example}”`;
+
+      card.append(phrase, vi, ex);
+      el.takeawaysList.appendChild(card);
+    });
+
+    el.culturalTipText.textContent = result.cultural_tip_vi || "";
+  }
+
+  function updateActiveToneView() {
+    if (!state.currentResult) return;
+    syncToneTabs();
+    const activeText = getActiveRewrittenText();
+    el.activeToneBadge.textContent = TONE_LABELS[state.activeTone] || TONE_LABELS.everyday;
+    el.rewrittenSentence.textContent = activeText;
+    renderDiff(state.currentResult.original || state.lastInput, activeText);
+    updateSaveButtonState();
+  }
+
+  function pushHistory(original, result) {
+    const rewritten = result.variants?.everyday || "";
+    const filtered = state.history.filter((h) => h.original.toLowerCase() !== original.toLowerCase());
+    state.history = [
+      {
+        original,
+        rewritten,
+        context: state.context,
+        result,
+        timestamp: Date.now()
+      },
+      ...filtered
+    ].slice(0, 8);
+    persistHistory();
+  }
+
+  function renderHistory() {
+    if (!state.history.length) {
+      el.historySection.classList.add("hidden");
+      return;
+    }
+    el.historySection.classList.remove("hidden");
+    el.historyList.innerHTML = "";
+    state.history.forEach((item) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "history-item";
+
+      const orig = document.createElement("span");
+      orig.className = "history-orig";
+      orig.textContent = item.original;
+
+      const next = document.createElement("span");
+      next.className = "history-new";
+      next.textContent = `→ ${item.rewritten}`;
+
+      btn.append(orig, next);
+      btn.addEventListener("click", () => {
+        el.sourceInput.value = item.original;
+        updateCharCount();
+        state.lastInput = item.original;
+        el.errorBanner.classList.add("hidden");
+        renderResult(item.result);
+      });
+      el.historyList.appendChild(btn);
+    });
+  }
+
+  async function callGeminiDirectFromBrowser(text, context, model, apiKey) {
+    const schema = {
+      type: "object",
+      properties: {
+        original_score: { type: "integer" },
+        rewritten_score: { type: "integer" },
+        detected_issue_summary_vi: { type: "string" },
+        variants: {
+          type: "object",
+          properties: {
+            everyday: { type: "string" },
+            casual: { type: "string" },
+            workplace: { type: "string" },
+            texting: { type: "string" }
+          },
+          required: ["everyday", "casual", "workplace", "texting"]
+        },
+        changes: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              category: { type: "string", enum: ["grammar", "vocab", "naturalness", "phrasal_verb"] },
+              from: { type: "string" },
+              to: { type: "string" },
+              explanation_vi: { type: "string" }
+            },
+            required: ["category", "from", "to", "explanation_vi"]
+          }
+        },
+        takeaways: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              phrase: { type: "string" },
+              meaning_vi: { type: "string" },
+              example: { type: "string" }
+            },
+            required: ["phrase", "meaning_vi", "example"]
+          }
+        },
+        cultural_tip_vi: { type: "string" }
+      },
+      required: [
+        "original_score",
+        "rewritten_score",
+        "detected_issue_summary_vi",
+        "variants",
+        "changes",
+        "takeaways",
+        "cultural_tip_vi"
+      ]
+    };
+
+    const payload = {
+      model: model || "gemini-helium",
+      system_instruction:
+        "You are an American English coach helping Vietnamese speakers turn awkward or literal English into realistic, natural everyday American English. Preserve meaning, prefer natural contractions and American idioms, and write all Vietnamese explanation fields in clear modern Vietnamese. Return ONLY valid JSON matching the schema.",
+      input: `Context: ${context}\nOriginal awkward English:\n"""\n${text}\n"""\nRewrite into realistic everyday American English across all 4 variants and explain each grammar/vocab fix in Vietnamese.`,
+      store: false,
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema
+      },
+      generation_config: {
+        max_output_tokens: 1800
+      }
+    };
+
+    const res = await fetch("https://generativelanguage.googleapis.com/v1/interactions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey
+      },
+      body: JSON.stringify(payload)
+    });
+    const raw = await res.json();
+    if (!res.ok) {
+      throw new Error(raw?.error?.message || `Gemini API HTTP ${res.status}`);
+    }
+    const steps = raw.steps || [];
+    const textChunks = [];
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const step = steps[i];
+      if (step.type !== "model_output") {
+        if (textChunks.length) break;
+        continue;
+      }
+      const joined = (step.content || [])
+        .filter((c) => c.type === "text" && c.text)
+        .map((c) => c.text)
+        .join("");
+      if (joined) textChunks.unshift(joined);
+    }
+    const outputText = textChunks.join("").trim();
+    if (!outputText) throw new Error("Gemini API returned an empty response.");
+    const parsed = JSON.parse(outputText);
+    parsed.engine = "gemini";
+    parsed.model = model || "gemini-helium";
+    return parsed;
+  }
+
+  async function runRewrite(forceLocal = false) {
+    const text = el.sourceInput.value.trim();
+    if (!text) {
+      showToast("Hãy nhập một câu tiếng Anh trước nhé!");
+      el.sourceInput.focus();
+      return;
+    }
+
+    state.lastInput = text;
+    el.errorBanner.classList.add("hidden");
+
+    const useGemini = !forceLocal && state.settings.mode === "gemini";
+
+    if (!useGemini) {
+      const result = window.SayEngine.rewriteLocally(text, state.context);
+      renderResult(result);
+      pushHistory(text, result);
+      return;
+    }
+
+    // Gemini AI mode (via local /api/rewrite proxy or directly on static hosts like GitHub Pages)
+    if (!state.settings.apiKey && !state.hasEnvApiKey) {
+      el.errorText.textContent = "Chưa có Gemini API Key. Hãy nhập key trong Cài đặt hoặc dùng Local Engine.";
+      el.errorBanner.classList.remove("hidden");
+      return;
+    }
+
+    state.isLoading = true;
+    el.rewriteBtn.disabled = true;
+    el.emptyState.classList.add("hidden");
+    el.resultView.classList.add("hidden");
+    el.loadingState.classList.remove("hidden");
+    el.loadingSub.textContent = `Đang gọi ${state.settings.model} qua Gemini Interactions API...`;
+
+    try {
+      let data;
+      if (state.hasLocalServer) {
+        const headers = { "Content-Type": "application/json" };
+        if (state.settings.apiKey) {
+          headers["X-Gemini-Api-Key"] = state.settings.apiKey;
+        }
+        const response = await fetch("/api/rewrite", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            text,
+            context: state.context,
+            model: state.settings.model
+          })
+        });
+        data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || `HTTP ${response.status}`);
+        }
+      } else {
+        data = await callGeminiDirectFromBrowser(
+          text,
+          state.context,
+          state.settings.model,
+          state.settings.apiKey
+        );
+      }
+      data.original = text;
+      renderResult(data);
+      pushHistory(text, data);
+    } catch (err) {
+      el.loadingState.classList.add("hidden");
+      el.errorText.textContent = err.message || "Không thể kết nối server.";
+      el.errorBanner.classList.remove("hidden");
+      if (state.currentResult) {
+        el.resultView.classList.remove("hidden");
+      } else {
+        el.emptyState.classList.remove("hidden");
+      }
+    } finally {
+      state.isLoading = false;
+      el.rewriteBtn.disabled = false;
+    }
+  }
+
+  // --- American Pronunciation (Web Speech API) ---
+  function speakAmerican(text, rate = 1.0) {
+    if (!text) return;
+    if (!("speechSynthesis" in window)) {
+      showToast("Trình duyệt không hỗ trợ đọc giọng nói.");
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = "en-US";
+    utter.rate = rate;
+
+    const voices = window.speechSynthesis.getVoices();
+    const preferred =
+      voices.find((v) => v.lang === "en-US" && /Google US English|Aria|Jenny|Samantha|Natural/i.test(v.name)) ||
+      voices.find((v) => v.lang === "en-US") ||
+      voices.find((v) => v.lang.startsWith("en"));
+    if (preferred) utter.voice = preferred;
+
+    window.speechSynthesis.speak(utter);
+  }
+
+  // --- Voice Dictation (SpeechRecognition) ---
+  function toggleDictation() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      showToast("Trình duyệt này chưa hỗ trợ nhập bằng micro.");
+      return;
+    }
+    if (state.isRecording && state.recognition) {
+      state.recognition.stop();
+      return;
+    }
+    const rec = new SR();
+    rec.lang = "en-US";
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    state.recognition = rec;
+    state.isRecording = true;
+    el.micBtn.classList.add("recording");
+    showToast("Đang nghe tiếng Anh... Hãy nói câu của bạn.");
+
+    rec.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript || "";
+      if (transcript) {
+        el.sourceInput.value = transcript;
+        updateCharCount();
+        showToast("Đã nhận giọng nói!");
+      }
+    };
+    rec.onerror = () => {
+      showToast("Không nhận được giọng nói, hãy thử lại.");
+    };
+    rec.onend = () => {
+      state.isRecording = false;
+      el.micBtn.classList.remove("recording");
+    };
+    rec.start();
+  }
+
+  // --- Copy & Phrasebook ---
+  async function copyActiveSentence() {
+    const text = getActiveRewrittenText();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Đã chép câu chuẩn Mỹ vào clipboard!");
+    } catch (_) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast("Đã chép câu chuẩn Mỹ!");
+    }
+  }
+
+  function toggleSaveCurrent() {
+    if (!state.currentResult) return;
+    const text = getActiveRewrittenText();
+    const existingIdx = state.saved.findIndex((item) => item.rewritten === text);
+    if (existingIdx >= 0) {
+      state.saved.splice(existingIdx, 1);
+      showToast("Đã bỏ khỏi sổ tay.");
+    } else {
+      state.saved.unshift({
+        id: `${Date.now()}`,
+        original: state.currentResult.original || state.lastInput,
+        rewritten: text,
+        tone: TONE_LABELS[state.activeTone] || "Everyday US",
+        createdAt: Date.now()
+      });
+      showToast("Đã lưu vào sổ tay câu chuẩn Mỹ!");
+    }
+    persistSaved();
+    updateSaveButtonState();
+    renderSavedList();
+  }
+
+  function renderSavedList() {
+    const query = (el.phraseSearch.value || "").trim().toLowerCase();
+    const items = state.saved.filter(
+      (item) =>
+        !query ||
+        item.rewritten.toLowerCase().includes(query) ||
+        item.original.toLowerCase().includes(query)
+    );
+    el.savedList.innerHTML = "";
+    if (!items.length) {
+      const empty = document.createElement("div");
+      empty.className = "drawer-empty";
+      empty.textContent = state.saved.length
+        ? "Không tìm thấy câu nào khớp từ khóa."
+        : "Sổ tay đang trống. Bấm “Lưu sổ tay” ở câu đã sửa để lưu lại luyện nói mỗi ngày!";
+      el.savedList.appendChild(empty);
+      return;
+    }
+
+    items.forEach((item) => {
+      const card = document.createElement("div");
+      card.className = "saved-card";
+
+      const nativeDiv = document.createElement("div");
+      nativeDiv.className = "saved-native";
+      nativeDiv.textContent = item.rewritten;
+
+      const origDiv = document.createElement("div");
+      origDiv.className = "saved-orig";
+      origDiv.textContent = `Gốc: ${item.original}`;
+
+      const actions = document.createElement("div");
+      actions.className = "saved-card-actions";
+
+      const toneTag = document.createElement("span");
+      toneTag.className = "mini-pill";
+      toneTag.textContent = item.tone.split("(")[0].trim();
+
+      const btns = document.createElement("div");
+      btns.className = "saved-card-btns";
+
+      const speakBtn = document.createElement("button");
+      speakBtn.type = "button";
+      speakBtn.className = "small-btn";
+      speakBtn.textContent = "Nghe";
+      speakBtn.addEventListener("click", () => speakAmerican(item.rewritten, 1.0));
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "small-btn";
+      delBtn.textContent = "Xóa";
+      delBtn.addEventListener("click", () => {
+        state.saved = state.saved.filter((s) => s.id !== item.id);
+        persistSaved();
+        renderSavedList();
+        updateSaveButtonState();
+      });
+
+      btns.append(speakBtn, delBtn);
+      actions.append(toneTag, btns);
+      card.append(nativeDiv, origDiv, actions);
+      el.savedList.appendChild(card);
+    });
+  }
+
+  function exportPhrasebook() {
+    if (!state.saved.length) {
+      showToast("Sổ tay chưa có câu nào để xuất.");
+      return;
+    }
+    const lines = state.saved.map(
+      (item, i) => `${i + 1}. [Chuẩn Mỹ - ${item.tone}]\n   ${item.rewritten}\n   (Câu gốc: ${item.original})\n`
+    );
+    const blob = new Blob([`SAYITLIKEUS — SỔ TAY CÂU TIẾNG ANH CHUẨN MỸ\n\n${lines.join("\n")}`], {
+      type: "text/plain;charset=utf-8"
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "sayitlikeus-phrasebook.txt";
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("Đã tải file sổ tay (.txt)!");
+  }
+
+  // --- Drawer & Modal Helpers ---
+  function openDrawer() {
+    renderSavedList();
+    el.drawerBackdrop.classList.remove("hidden");
+    el.phrasebookDrawer.classList.remove("hidden");
+    el.phraseSearch.focus();
+  }
+
+  function closeDrawer() {
+    el.phrasebookDrawer.classList.add("hidden");
+    if (el.settingsModal.classList.contains("hidden")) {
+      el.drawerBackdrop.classList.add("hidden");
+    }
+  }
+
+  function openSettings() {
+    document.querySelectorAll('input[name="engineMode"]').forEach((radio) => {
+      radio.checked = radio.value === state.settings.mode;
+    });
+    el.geminiModelSelect.value = state.settings.model;
+    el.geminiApiKeyInput.value = state.settings.apiKey;
+    el.geminiConfigBox.classList.toggle("dimmed", state.settings.mode !== "gemini");
+    el.drawerBackdrop.classList.remove("hidden");
+    el.settingsModal.classList.remove("hidden");
+  }
+
+  function closeSettings() {
+    el.settingsModal.classList.add("hidden");
+    if (el.phrasebookDrawer.classList.contains("hidden")) {
+      el.drawerBackdrop.classList.add("hidden");
+    }
+  }
+
+  function bindEvents() {
+    el.sourceInput.addEventListener("input", updateCharCount);
+    el.sourceInput.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        runRewrite();
+      }
+    });
+
+    el.rewriteBtn.addEventListener("click", () => runRewrite(false));
+    el.fallbackLocalBtn.addEventListener("click", () => runRewrite(true));
+
+    el.randomBtn.addEventListener("click", () => {
+      const presets = window.SAY_PRESETS || [];
+      if (!presets.length) return;
+      const others = presets.filter((p) => p.original !== el.sourceInput.value.trim());
+      const pick = others[Math.floor(Math.random() * others.length)] || presets[0];
+      el.sourceInput.value = pick.original;
+      updateCharCount();
+      setContext(pick.context);
+      runRewrite(false);
+    });
+
+    el.clearBtn.addEventListener("click", () => {
+      el.sourceInput.value = "";
+      updateCharCount();
+      el.sourceInput.focus();
+    });
+
+    el.micBtn.addEventListener("click", toggleDictation);
+
+    document.querySelectorAll(".context-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        setContext(chip.dataset.context);
+        if (state.currentResult) {
+          updateActiveToneView();
+        }
+      });
+    });
+
+    document.querySelectorAll(".tone-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        state.activeTone = tab.dataset.tone;
+        updateActiveToneView();
+      });
+    });
+
+    el.speakNormalBtn.addEventListener("click", () => speakAmerican(getActiveRewrittenText(), 1.0));
+    el.speakSlowBtn.addEventListener("click", () => speakAmerican(getActiveRewrittenText(), 0.75));
+    el.copyBtn.addEventListener("click", copyActiveSentence);
+    el.saveBtn.addEventListener("click", toggleSaveCurrent);
+
+    el.clearHistoryBtn.addEventListener("click", () => {
+      state.history = [];
+      persistHistory();
+      showToast("Đã xóa lịch sử gần đây.");
+    });
+
+    el.phrasebookBtn.addEventListener("click", openDrawer);
+    el.closeDrawerBtn.addEventListener("click", closeDrawer);
+    el.phraseSearch.addEventListener("input", renderSavedList);
+    el.exportPhrasesBtn.addEventListener("click", exportPhrasebook);
+
+    el.engineStatusBtn.addEventListener("click", openSettings);
+    el.closeSettingsBtn.addEventListener("click", closeSettings);
+    el.cancelSettingsBtn.addEventListener("click", closeSettings);
+
+    document.querySelectorAll('input[name="engineMode"]').forEach((radio) => {
+      radio.addEventListener("change", () => {
+        el.geminiConfigBox.classList.toggle("dimmed", radio.value !== "gemini");
+      });
+    });
+
+    el.saveSettingsBtn.addEventListener("click", () => {
+      const checked = document.querySelector('input[name="engineMode"]:checked');
+      state.settings.mode = checked ? checked.value : "local";
+      state.settings.model = el.geminiModelSelect.value;
+      state.settings.apiKey = el.geminiApiKeyInput.value.trim();
+      persistSettings();
+      closeSettings();
+      showToast(
+        state.settings.mode === "gemini"
+          ? `Đã chuyển sang Gemini AI (${state.settings.model})`
+          : "Đã chuyển sang Local Smart Engine"
+      );
+    });
+
+    el.drawerBackdrop.addEventListener("click", () => {
+      closeDrawer();
+      closeSettings();
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeDrawer();
+        closeSettings();
+      }
+    });
+  }
+
+  function init() {
+    loadStorage();
+    el.savedCountBadge.textContent = String(state.saved.length);
+    updateEnginePill();
+    updateCharCount();
+    renderExampleChips();
+    renderHistory();
+    bindEvents();
+    checkServerHealth();
+  }
+
+  init();
+})();
