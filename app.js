@@ -555,10 +555,13 @@
     };
 
     const systemInstruction =
-      "You are an American English coach helping Vietnamese speakers turn awkward English, broken English, OR Vietnamese (or mixed Viet-Eng) sentences into realistic, natural everyday American English. Always output natural US English in all 4 variants, preserve the exact intended meaning, prefer natural contractions and American idioms, and write all Vietnamese explanation fields in clear modern Vietnamese. Keep JSON concise. Return ONLY valid JSON matching the schema.";
-    const userPrompt = `Context: ${context}\nUser input:\n"""\n${text}\n"""\nConvert into realistic everyday American English across all 4 variants and explain each key fix in Vietnamese.`;
+      "You are a concise American English coach for Vietnamese speakers. Rewrite awkward/broken English or Vietnamese into natural everyday US English across 4 variants (everyday, casual, workplace, texting). Keep explanations brief and punchy in modern Vietnamese: max 3 key changes (1 short sentence each), max 2 takeaways, 1 short cultural tip. Return ONLY valid JSON matching the schema.";
+    const userPrompt = `Context: ${context}\nInput: ${text}`;
 
     const chosenModel = model || "gemini-helium";
+    function thinkingLevelFor(m) {
+      return /lite|3\.6-flash|3-flash/i.test(m) ? "minimal" : "low";
+    }
     const baseInteractionsPayload = {
       system_instruction: systemInstruction,
       input: userPrompt,
@@ -569,14 +572,21 @@
         schema
       },
       generation_config: {
-        thinking_level: "low",
-        max_output_tokens: 2400
+        thinking_level: thinkingLevelFor(chosenModel),
+        max_output_tokens: 1600
       }
     };
 
     async function tryInteractionsEndpoint(url, transportId, targetModel) {
       notify(`Đang gọi ${targetModel} (${transportId === "interactions_v1" ? "v1" : "v1beta"})...`);
-      const reqBody = JSON.stringify({ ...baseInteractionsPayload, model: targetModel });
+      const reqBody = JSON.stringify({
+        ...baseInteractionsPayload,
+        model: targetModel,
+        generation_config: {
+          thinking_level: thinkingLevelFor(targetModel),
+          max_output_tokens: 1600
+        }
+      });
       try {
         const res = await fetchWithTimeout(
           url,
@@ -588,7 +598,7 @@
             },
             body: reqBody
           },
-          15000
+          28000
         );
         const json = await res.json().catch(() => ({}));
         if (res.ok) {
@@ -628,9 +638,18 @@
     }
 
     async function tryGenerateContent(targetModel) {
-      notify(`Đang gọi nhanh ${targetModel} (generateContent)...`);
-      try {
-        const gcRes = await fetchWithTimeout(
+      notify(`Đang gọi nhanh ${targetModel} (chế độ tốc độ cao)...`);
+      const genConfig = {
+        responseMimeType: "application/json",
+        responseSchema: schema,
+        maxOutputTokens: 1600,
+        thinkingConfig: {
+          thinkingLevel: thinkingLevelFor(targetModel)
+        }
+      };
+
+      async function sendGc(cfg) {
+        return fetchWithTimeout(
           `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`,
           {
             method: "POST",
@@ -638,16 +657,22 @@
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemInstruction }] },
               contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-              generationConfig: {
-                responseMimeType: "application/json",
-                responseSchema: schema,
-                maxOutputTokens: 2400
-              }
+              generationConfig: cfg
             })
           },
-          15000
+          28000
         );
-        const gcJson = await gcRes.json().catch(() => ({}));
+      }
+
+      try {
+        let gcRes = await sendGc(genConfig);
+        let gcJson = await gcRes.json().catch(() => ({}));
+        // If a model does not accept thinkingLevel on generateContent, retry cleanly without thinkingConfig
+        if (!gcRes.ok && gcRes.status === 400 && /thinking/i.test(gcJson?.error?.message || "")) {
+          const { thinkingConfig, ...plainCfg } = genConfig;
+          gcRes = await sendGc(plainCfg);
+          gcJson = await gcRes.json().catch(() => ({}));
+        }
         if (!gcRes.ok) {
           return {
             ok: false,
@@ -667,7 +692,7 @@
         return { ok: true, parsed };
       } catch (err) {
         const isCancel = /Đã hủy/.test(err.message || "");
-        return { ok: false, errMsg: err.message || "Lỗi mạng", fatal: isCancel };
+        return { ok: false, errMsg: err.message || "Lỗi mạng khi kết nối Google API", fatal: isCancel };
       }
     }
 
