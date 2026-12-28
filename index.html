@@ -76,18 +76,22 @@
           </div>
           <div class="input-header-tools">
             <button id="micLangBtn" type="button" class="lang-toggle-btn" title="Đổi ngôn ngữ nhận diện giọng nói (Anh / Việt)" aria-label="Ngôn ngữ micro hiện tại: Tiếng Anh">EN</button>
-            <button id="micBtn" type="button" class="icon-btn" title="Nói bằng micro (Anh hoặc Việt)" aria-label="Nhập bằng giọng nói">
-              <svg class="icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <button id="micBtn" type="button" class="icon-btn mic-btn" title="Nói bằng micro (Anh hoặc Việt)" aria-label="Nhập bằng giọng nói">
+              <svg class="icon-sm mic-icon-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                 <rect x="7" y="2.5" width="6" height="9.5" rx="3" stroke="currentColor" stroke-width="1.6" />
                 <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
               </svg>
-            </button>
-            <button id="clearBtn" type="button" class="icon-btn" title="Xóa nội dung" aria-label="Xóa nội dung">
-              <svg class="icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-              </svg>
+              <span class="sound-wave" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </span>
             </button>
           </div>
+        </div>
+
+        <!-- Live Mic Status Bar (Listening / Processing) -->
+        <div id="micStatusBar" class="mic-status-bar hidden" role="status" aria-live="polite">
+          <span class="mic-status-dot" aria-hidden="true"></span>
+          <span id="micStatusText" class="mic-status-text">Đang nghe... (chạm micro để dừng)</span>
         </div>
 
         <!-- Textarea -->
@@ -102,7 +106,15 @@
             spellcheck="false"
           ></textarea>
           <div class="editor-footer">
-            <span id="charCount" class="char-count">0 / 800 ký tự</span>
+            <div class="editor-footer-left">
+              <span id="charCount" class="char-count">0 / 800 ký tự</span>
+              <button id="clearBtn" type="button" class="clear-inline-btn" title="Xóa nội dung" aria-label="Xóa nội dung">
+                <svg class="icon-xs" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M5.5 5.5l9 9M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                </svg>
+                <span>Xóa</span>
+              </button>
+            </div>
             <span class="shortcut-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> để sửa nhanh</span>
             <button id="pasteBtn" type="button" class="paste-chip" title="Dán nhanh từ clipboard">
               <svg class="icon-xs" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -112,6 +124,12 @@
               <span>Dán nhanh</span>
             </button>
           </div>
+        </div>
+
+        <!-- iOS Keyboard Dictation Fallback Tip (shown after 2 consecutive mic errors) -->
+        <div id="iosMicTip" class="ios-mic-tip hidden" role="note">
+          <span><strong>Mẹo:</strong> Bạn cũng có thể bấm vào ô chữ và dùng biểu tượng Micro ở góc dưới bàn phím iPhone (rất ổn định cho cả tiếng Anh lẫn tiếng Việt).</span>
+          <button id="dismissIosTipBtn" type="button" class="tip-close-btn" aria-label="Đóng mẹo">&times;</button>
         </div>
 
         <!-- Primary Action -->
