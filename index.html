@@ -2,7 +2,15 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#FAF8F5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="SayItLikeUS" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
   <title>SayItLikeUS — Chuyển Tiếng Anh Dở Tệ Thành Chuẩn Đời Sống Mỹ</title>
   <meta name="description" content="Chuyển câu tiếng Anh chưa tự nhiên thành tiếng Anh thông dụng trong đời sống Mỹ kèm nghĩa tiếng Việt đời sống kiểu Sài Gòn." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -33,11 +41,11 @@
           </svg>
         </button>
 
-        <button id="phrasebookBtn" type="button" class="pill-btn" aria-haspopup="dialog">
+        <button id="phrasebookBtn" type="button" class="pill-btn saved-pill" aria-haspopup="dialog" aria-label="Mở sổ tay câu đã lưu">
           <svg class="icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <path d="M5 3.5h10a1.5 1.5 0 0 1 1.5 1.5v12l-6.5-3.8L3.5 17V5A1.5 1.5 0 0 1 5 3.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
           </svg>
-          <span>Sổ tay</span>
+          <span class="saved-label">Sổ tay</span>
           <span id="savedCountBadge" class="count-badge">0</span>
         </button>
       </nav>
@@ -48,7 +56,10 @@
   <main id="top" class="container">
     <!-- Compact Hero -->
     <section class="hero" aria-labelledby="heroHeading">
-      <div class="hero-kicker">Chỉnh ngữ pháp &bull; Nâng cấp từ vựng &bull; Chuẩn giao tiếp Mỹ</div>
+      <div class="hero-kicker">
+        <span class="kicker-full">Chỉnh ngữ pháp &bull; Nâng cấp từ vựng &bull; Chuẩn giao tiếp Mỹ</span>
+        <span class="kicker-short">Ngữ pháp &bull; Từ vựng &bull; Chuẩn Mỹ</span>
+      </div>
       <h1 id="heroHeading" class="hero-title">
         Biến câu tiếng Anh <span class="strike-accent">dở tệ</span> thành cách nói <em>chuẩn người Mỹ</em>.
       </h1>
@@ -85,7 +96,7 @@
           <textarea
             id="sourceInput"
             class="source-textarea"
-            rows="6"
+            rows="4"
             maxlength="800"
             placeholder="Nhập câu tiếng Anh hoặc tiếng Việt bạn muốn nói kiểu Mỹ..."
             spellcheck="false"
@@ -93,6 +104,13 @@
           <div class="editor-footer">
             <span id="charCount" class="char-count">0 / 800 ký tự</span>
             <span class="shortcut-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> để sửa nhanh</span>
+            <button id="pasteBtn" type="button" class="paste-chip" title="Dán nhanh từ clipboard">
+              <svg class="icon-xs" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M7.5 3.5h5a1 1 0 0 1 1 1v1h-7v-1a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.5" />
+                <path d="M6.5 4.5H5a1.5 1.5 0 0 0-1.5 1.5v10A1.5 1.5 0 0 0 5 17.5h10a1.5 1.5 0 0 0 1.5-1.5V6A1.5 1.5 0 0 0 15 4.5h-1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+              <span>Dán nhanh</span>
+            </button>
           </div>
         </div>
 
