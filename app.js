@@ -1,5 +1,5 @@
 /**
- * SayItLikeUS — Interactive Studio Controller
+ * SayItLikeUS — Minimalist Studio Controller (US English + Saigon Vietnamese Meaning)
  */
 
 (function () {
@@ -7,26 +7,17 @@
 
   const STORAGE_KEYS = {
     saved: "sayitlikeus_saved_v1",
-    history: "sayitlikeus_history_v1",
     settings: "sayitlikeus_settings_v1"
   };
 
   const TONE_LABELS = {
     everyday: "Đời sống hàng ngày (Everyday US)",
-    casual: "Thân mật / Nói chuyện bạn bè (Casual)",
+    casual: "Thân mật / Bạn bè (Casual)",
     workplace: "Công sở Mỹ lịch sự (US Workplace)",
     texting: "Nhắn tin / Slack nhanh (Texting)"
   };
 
-  const CATEGORY_LABELS = {
-    grammar: "Ngữ pháp",
-    vocab: "Từ vựng Mỹ",
-    naturalness: "Tự nhiên hơn",
-    phrasal_verb: "Cụm động từ"
-  };
-
   const state = {
-    context: "everyday",
     activeTone: "everyday",
     currentResult: null,
     lastInput: "",
@@ -43,8 +34,7 @@
       transport: "",
       apiKey: ""
     },
-    saved: [],
-    history: []
+    saved: []
   };
 
   // DOM References
@@ -56,10 +46,6 @@
     clearBtn: document.getElementById("clearBtn"),
     micLangBtn: document.getElementById("micLangBtn"),
     micBtn: document.getElementById("micBtn"),
-    exampleChips: document.getElementById("exampleChips"),
-    historySection: document.getElementById("historySection"),
-    historyList: document.getElementById("historyList"),
-    clearHistoryBtn: document.getElementById("clearHistoryBtn"),
 
     emptyState: document.getElementById("emptyState"),
     loadingState: document.getElementById("loadingState"),
@@ -83,13 +69,10 @@
     saveBtn: document.getElementById("saveBtn"),
     saveBtnLabel: document.getElementById("saveBtnLabel"),
 
-    diffContainer: document.getElementById("diffContainer"),
+    saigonMeaningCard: document.getElementById("saigonMeaningCard"),
+    saigonMeaningText: document.getElementById("saigonMeaningText"),
     aiUpgradeHint: document.getElementById("aiUpgradeHint"),
     openAiFromHintBtn: document.getElementById("openAiFromHintBtn"),
-    changesCount: document.getElementById("changesCount"),
-    changesList: document.getElementById("changesList"),
-    takeawaysList: document.getElementById("takeawaysList"),
-    culturalTipText: document.getElementById("culturalTipText"),
 
     engineStatusBtn: document.getElementById("engineStatusBtn"),
     engineDot: document.getElementById("engineDot"),
@@ -136,10 +119,6 @@
       if (Array.isArray(saved)) state.saved = saved;
     } catch (_) {}
     try {
-      const history = JSON.parse(localStorage.getItem(STORAGE_KEYS.history) || "[]");
-      if (Array.isArray(history)) state.history = history;
-    } catch (_) {}
-    try {
       const settings = JSON.parse(localStorage.getItem(STORAGE_KEYS.settings) || "null");
       if (settings && typeof settings === "object") {
         state.settings = { ...state.settings, ...settings };
@@ -150,11 +129,6 @@
   function persistSaved() {
     localStorage.setItem(STORAGE_KEYS.saved, JSON.stringify(state.saved));
     el.savedCountBadge.textContent = String(state.saved.length);
-  }
-
-  function persistHistory() {
-    localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(state.history.slice(0, 8)));
-    renderHistory();
   }
 
   function persistSettings() {
@@ -174,7 +148,6 @@
           "Server đã phát hiện biến môi trường GEMINI_API_KEY — bạn có thể để trống ô trên và dùng Gemini AI ngay.";
       }
     } catch (_) {
-      // Static hosting (e.g., GitHub Pages) — Local Engine & direct browser Gemini API both work
       state.hasLocalServer = false;
     }
   }
@@ -194,39 +167,6 @@
     el.charCount.textContent = `${len} / 800 ký tự`;
   }
 
-  function renderExampleChips() {
-    const presets = window.SAY_PRESETS || [];
-    el.exampleChips.innerHTML = "";
-    presets.forEach((preset) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "example-chip";
-      btn.textContent = preset.chipLabel;
-      btn.addEventListener("click", () => {
-        el.sourceInput.value = preset.original;
-        updateCharCount();
-        setContext(preset.context);
-        runRewrite();
-      });
-      el.exampleChips.appendChild(btn);
-    });
-  }
-
-  function setContext(ctx) {
-    state.context = ctx;
-    document.querySelectorAll(".context-chip").forEach((chip) => {
-      const isActive = chip.dataset.context === ctx;
-      chip.classList.toggle("active", isActive);
-      chip.setAttribute("aria-checked", String(isActive));
-    });
-    // Align default tone sensibly when user picks workplace or texting context
-    if (ctx === "workplace") state.activeTone = "workplace";
-    else if (ctx === "texting") state.activeTone = "texting";
-    else if (ctx === "social") state.activeTone = "casual";
-    else state.activeTone = "everyday";
-    syncToneTabs();
-  }
-
   function syncToneTabs() {
     document.querySelectorAll(".tone-tab").forEach((tab) => {
       const active = tab.dataset.tone === state.activeTone;
@@ -240,18 +180,14 @@
     return state.currentResult.variants[state.activeTone] || state.currentResult.variants.everyday || "";
   }
 
-  function renderDiff(original, rewritten) {
-    const ops = window.SayEngine.computeWordDiff(original, rewritten);
-    el.diffContainer.innerHTML = "";
-    ops.forEach((op, idx) => {
-      const span = document.createElement("span");
-      span.className = op.type === "del" ? "diff-del" : op.type === "add" ? "diff-add" : "diff-same";
-      span.textContent = op.text;
-      el.diffContainer.appendChild(span);
-      if (idx < ops.length - 1) {
-        el.diffContainer.appendChild(document.createTextNode(" "));
-      }
-    });
+  function getActiveSaigonText() {
+    if (!state.currentResult) return "";
+    const sg = state.currentResult.saigon_vi;
+    if (typeof sg === "string") return sg;
+    if (sg && typeof sg === "object") {
+      return sg[state.activeTone] || sg.everyday || "";
+    }
+    return "";
   }
 
   function isCurrentSaved() {
@@ -273,6 +209,7 @@
 
     syncToneTabs();
     const activeText = getActiveRewrittenText();
+    const saigonText = getActiveSaigonText();
 
     el.scoreBefore.textContent = String(result.original_score ?? 45);
     el.scoreAfter.textContent = String(result.rewritten_score ?? 96);
@@ -281,138 +218,36 @@
 
     el.activeToneBadge.textContent = TONE_LABELS[state.activeTone] || TONE_LABELS.everyday;
     el.engineTag.textContent =
-      result.engine === "gemini" ? `Gemini · ${result.model}` : result.model || "Local Smart Engine";
+      result.engine === "gemini" ? `Gemini · ${result.model}` : result.model || "Free Smart Engine";
     el.rewrittenSentence.textContent = activeText;
+
+    if (saigonText) {
+      el.saigonMeaningText.textContent = saigonText;
+      el.saigonMeaningCard.classList.remove("hidden");
+    } else {
+      el.saigonMeaningCard.classList.add("hidden");
+    }
+
     el.aiUpgradeHint.classList.toggle("hidden", !result.noRealChange);
-
-    renderDiff(result.original || state.lastInput, activeText);
     updateSaveButtonState();
-
-    // Changes Breakdown
-    const changes = result.changes || [];
-    el.changesCount.textContent = `${changes.length} điểm sửa`;
-    el.changesList.innerHTML = "";
-    changes.forEach((ch) => {
-      const li = document.createElement("li");
-      li.className = "change-item";
-
-      const top = document.createElement("div");
-      top.className = "change-top";
-
-      const cat = document.createElement("span");
-      cat.className = `cat-tag cat-${ch.category || "naturalness"}`;
-      cat.textContent = CATEGORY_LABELS[ch.category] || "Tự nhiên hơn";
-
-      const pair = document.createElement("span");
-      pair.className = "change-pair";
-
-      const fromSpan = document.createElement("span");
-      fromSpan.className = "change-from";
-      fromSpan.textContent = ch.from;
-
-      const arrow = document.createElement("span");
-      arrow.textContent = "→";
-      arrow.setAttribute("aria-hidden", "true");
-
-      const toSpan = document.createElement("span");
-      toSpan.className = "change-to";
-      toSpan.textContent = ch.to;
-
-      pair.append(fromSpan, arrow, toSpan);
-      top.append(cat, pair);
-
-      const explain = document.createElement("p");
-      explain.className = "change-explain";
-      explain.textContent = ch.explanation_vi;
-
-      li.append(top, explain);
-      el.changesList.appendChild(li);
-    });
-
-    // Takeaways
-    el.takeawaysList.innerHTML = "";
-    (result.takeaways || []).forEach((item) => {
-      const card = document.createElement("div");
-      card.className = "takeaway-card";
-
-      const phrase = document.createElement("div");
-      phrase.className = "takeaway-phrase";
-      phrase.textContent = item.phrase;
-
-      const vi = document.createElement("div");
-      vi.className = "takeaway-vi";
-      vi.textContent = item.meaning_vi;
-
-      const ex = document.createElement("div");
-      ex.className = "takeaway-ex";
-      ex.textContent = `“${item.example}”`;
-
-      card.append(phrase, vi, ex);
-      el.takeawaysList.appendChild(card);
-    });
-
-    el.culturalTipText.textContent = result.cultural_tip_vi || "";
   }
 
   function updateActiveToneView() {
     if (!state.currentResult) return;
     syncToneTabs();
     const activeText = getActiveRewrittenText();
+    const saigonText = getActiveSaigonText();
     el.activeToneBadge.textContent = TONE_LABELS[state.activeTone] || TONE_LABELS.everyday;
     el.rewrittenSentence.textContent = activeText;
-    renderDiff(state.currentResult.original || state.lastInput, activeText);
+    if (saigonText) {
+      el.saigonMeaningText.textContent = saigonText;
+      el.saigonMeaningCard.classList.remove("hidden");
+    }
     updateSaveButtonState();
   }
 
-  function pushHistory(original, result) {
-    const rewritten = result.variants?.everyday || "";
-    const filtered = state.history.filter((h) => h.original.toLowerCase() !== original.toLowerCase());
-    state.history = [
-      {
-        original,
-        rewritten,
-        context: state.context,
-        result,
-        timestamp: Date.now()
-      },
-      ...filtered
-    ].slice(0, 8);
-    persistHistory();
-  }
-
-  function renderHistory() {
-    if (!state.history.length) {
-      el.historySection.classList.add("hidden");
-      return;
-    }
-    el.historySection.classList.remove("hidden");
-    el.historyList.innerHTML = "";
-    state.history.forEach((item) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "history-item";
-
-      const orig = document.createElement("span");
-      orig.className = "history-orig";
-      orig.textContent = item.original;
-
-      const next = document.createElement("span");
-      next.className = "history-new";
-      next.textContent = `→ ${item.rewritten}`;
-
-      btn.append(orig, next);
-      btn.addEventListener("click", () => {
-        el.sourceInput.value = item.original;
-        updateCharCount();
-        state.lastInput = item.original;
-        el.errorBanner.classList.add("hidden");
-        renderResult(item.result);
-      });
-      el.historyList.appendChild(btn);
-    });
-  }
-
-  async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  // --- Gemini API Helpers ---
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 28000) {
     const controller = new AbortController();
     state.activeAbortController = controller;
     const timer = setTimeout(() => controller.abort("timeout"), timeoutMs);
@@ -444,21 +279,20 @@
     if (!res.ok) {
       throw new Error(data?.error?.message || `API Key không hợp lệ (HTTP ${res.status})`);
     }
-    const models = (data.models || [])
+    return (data.models || [])
       .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
       .map((m) => String(m.name || "").replace(/^models\//, ""))
       .filter((id) => id.startsWith("gemini-") && !/embedding|tts|image|vision|audio|live|transcribe|robotics|aqa/i.test(id));
-    return models;
   }
 
   function pickBestAvailableModel(available, preferred) {
     if (!available || !available.length) return preferred || "gemini-helium";
     if (preferred && available.includes(preferred)) return preferred;
     const priorityPatterns = [
+      /^gemini-3\.5-flash-lite$/i,
       /^gemini-helium$/i,
       /^gemini-4-hydrogen$/i,
       /^gemini-4-neon$/i,
-      /^gemini-3\.5-flash-lite$/i,
       /^gemini-3.*flash/i,
       /^gemini-.*flash(?!.*8b)/i,
       /^gemini-/i
@@ -496,10 +330,11 @@
     return JSON.parse(cleaned);
   }
 
-  async function callGeminiDirectFromBrowser(text, context, model, apiKey, onProgress) {
+  async function callGeminiDirectFromBrowser(text, model, apiKey, onProgress) {
     const notify = (msg) => {
       if (typeof onProgress === "function") onProgress(msg);
     };
+
     const schema = {
       type: "object",
       properties: {
@@ -516,75 +351,46 @@
           },
           required: ["everyday", "casual", "workplace", "texting"]
         },
-        changes: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              category: { type: "string", enum: ["grammar", "vocab", "naturalness", "phrasal_verb"] },
-              from: { type: "string" },
-              to: { type: "string" },
-              explanation_vi: { type: "string" }
-            },
-            required: ["category", "from", "to", "explanation_vi"]
-          }
-        },
-        takeaways: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              phrase: { type: "string" },
-              meaning_vi: { type: "string" },
-              example: { type: "string" }
-            },
-            required: ["phrase", "meaning_vi", "example"]
-          }
-        },
-        cultural_tip_vi: { type: "string" }
+        saigon_vi: {
+          type: "object",
+          properties: {
+            everyday: { type: "string" },
+            casual: { type: "string" },
+            workplace: { type: "string" },
+            texting: { type: "string" }
+          },
+          required: ["everyday", "casual", "workplace", "texting"]
+        }
       },
-      required: [
-        "original_score",
-        "rewritten_score",
-        "detected_issue_summary_vi",
-        "variants",
-        "changes",
-        "takeaways",
-        "cultural_tip_vi"
-      ]
+      required: ["original_score", "rewritten_score", "detected_issue_summary_vi", "variants", "saigon_vi"]
     };
 
     const systemInstruction =
-      "You are a concise American English coach for Vietnamese speakers. Rewrite awkward/broken English or Vietnamese into natural everyday US English across 4 variants (everyday, casual, workplace, texting). Keep explanations brief and punchy in modern Vietnamese: max 3 key changes (1 short sentence each), max 2 takeaways, 1 short cultural tip. Return ONLY valid JSON matching the schema.";
-    const userPrompt = `Context: ${context}\nInput: ${text}`;
+      "You are an American English coach for Vietnamese speakers. Rewrite the user's awkward/broken English or Vietnamese input into authentic, realistic everyday American English across 4 variants (everyday, casual, workplace, texting). " +
+      "For `saigon_vi`, translate EACH of the 4 English variants into warm, natural everyday Southern Vietnamese as spoken in Saigon (miền Nam Sài Gòn — natural words like 'hông', 'nha', 'nghen', 'nè', 'xíu', 'tụi nó', 'quá trời', 'bận túi bụi', 'giùm', 'á' where natural, matching each variant's politeness level without sounding cheesy or forced). " +
+      "Keep `detected_issue_summary_vi` to 1 short crisp Vietnamese sentence. Return ONLY valid JSON matching the schema.";
+    const userPrompt = `Input: ${text}`;
 
     const chosenModel = model || "gemini-helium";
     function thinkingLevelFor(m) {
       return /lite|3\.6-flash|3-flash/i.test(m) ? "minimal" : "low";
     }
-    const baseInteractionsPayload = {
-      system_instruction: systemInstruction,
-      input: userPrompt,
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema
-      },
-      generation_config: {
-        thinking_level: thinkingLevelFor(chosenModel),
-        max_output_tokens: 1600
-      }
-    };
 
     async function tryInteractionsEndpoint(url, transportId, targetModel) {
       notify(`Đang gọi ${targetModel} (${transportId === "interactions_v1" ? "v1" : "v1beta"})...`);
       const reqBody = JSON.stringify({
-        ...baseInteractionsPayload,
         model: targetModel,
+        system_instruction: systemInstruction,
+        input: userPrompt,
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema
+        },
         generation_config: {
           thinking_level: thinkingLevelFor(targetModel),
-          max_output_tokens: 1600
+          max_output_tokens: 1000
         }
       });
       try {
@@ -592,10 +398,7 @@
           url,
           {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-goog-api-key": apiKey
-            },
+            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
             body: reqBody
           },
           28000
@@ -627,25 +430,29 @@
           return { ok: false, status: 200, errMsg: "Gemini trả về phản hồi rỗng.", fatal: false };
         }
         const errMsg = json?.error?.message || `Gemini API HTTP ${res.status}`;
-        if (res.status === 401 || res.status === 403 || res.status === 429) {
-          return { ok: false, status: res.status, errMsg, fatal: true };
-        }
-        return { ok: false, status: res.status, errMsg, fatal: false };
+        return {
+          ok: false,
+          status: res.status,
+          errMsg,
+          fatal: res.status === 401 || res.status === 403 || res.status === 429
+        };
       } catch (err) {
-        const isCancel = /Đã hủy/.test(err.message || "");
-        return { ok: false, status: 0, errMsg: err.message || "Lỗi mạng", fatal: isCancel };
+        return {
+          ok: false,
+          status: 0,
+          errMsg: err.message || "Lỗi mạng khi kết nối Google API",
+          fatal: /Đã hủy/.test(err.message || "")
+        };
       }
     }
 
     async function tryGenerateContent(targetModel) {
-      notify(`Đang gọi nhanh ${targetModel} (chế độ tốc độ cao)...`);
+      notify(`Đang gọi nhanh ${targetModel}...`);
       const genConfig = {
         responseMimeType: "application/json",
         responseSchema: schema,
-        maxOutputTokens: 1600,
-        thinkingConfig: {
-          thinkingLevel: thinkingLevelFor(targetModel)
-        }
+        maxOutputTokens: 1000,
+        thinkingConfig: { thinkingLevel: thinkingLevelFor(targetModel) }
       };
 
       async function sendGc(cfg) {
@@ -667,7 +474,6 @@
       try {
         let gcRes = await sendGc(genConfig);
         let gcJson = await gcRes.json().catch(() => ({}));
-        // If a model does not accept thinkingLevel on generateContent, retry cleanly without thinkingConfig
         if (!gcRes.ok && gcRes.status === 400 && /thinking/i.test(gcJson?.error?.message || "")) {
           const { thinkingConfig, ...plainCfg } = genConfig;
           gcRes = await sendGc(plainCfg);
@@ -691,8 +497,11 @@
         parsed.transport = "generate_content";
         return { ok: true, parsed };
       } catch (err) {
-        const isCancel = /Đã hủy/.test(err.message || "");
-        return { ok: false, errMsg: err.message || "Lỗi mạng khi kết nối Google API", fatal: isCancel };
+        return {
+          ok: false,
+          errMsg: err.message || "Lỗi mạng khi kết nối Google API",
+          fatal: /Đã hủy/.test(err.message || "")
+        };
       }
     }
 
@@ -703,7 +512,7 @@
       return parsed;
     }
 
-    // Fast path: if we already know which transport worked last time, try it FIRST immediately!
+    // Fast path: jump straight to cached winning transport
     if (state.settings.transport === "generate_content") {
       const fastGc = await tryGenerateContent(chosenModel);
       if (fastGc.ok) return saveWinningRoute(fastGc.parsed);
@@ -718,7 +527,6 @@
       if (fastBeta.fatal) throw new Error(fastBeta.errMsg);
     }
 
-    // Standard order: v1/interactions -> v1beta/interactions -> discover + generateContent
     const v1 = await tryInteractionsEndpoint(
       "https://generativelanguage.googleapis.com/v1/interactions",
       "interactions_v1",
@@ -757,7 +565,7 @@
   async function runRewrite(forceLocal = false) {
     const text = el.sourceInput.value.trim();
     if (!text) {
-      showToast("Hãy nhập một câu tiếng Anh trước nhé!");
+      showToast("Hãy nhập một câu trước nhé!");
       el.sourceInput.focus();
       return;
     }
@@ -771,12 +579,12 @@
       state.isLoading = true;
       el.rewriteBtn.disabled = true;
       el.emptyState.classList.add("hidden");
+      el.resultView.classList.add("hidden");
       el.loadingState.classList.remove("hidden");
-      el.loadingSub.textContent = "Đang kiểm tra ngữ pháp Mỹ, chính tả & nâng cấp cách diễn đạt...";
+      el.loadingSub.textContent = "Đang chỉnh câu chuẩn Mỹ & dịch nghĩa kiểu Sài Gòn...";
       try {
-        const result = await window.SayEngine.rewriteFreeSmart(text, state.context);
+        const result = await window.SayEngine.rewriteFreeSmart(text, "everyday");
         renderResult(result);
-        pushHistory(text, result);
       } finally {
         state.isLoading = false;
         el.rewriteBtn.disabled = false;
@@ -784,9 +592,8 @@
       return;
     }
 
-    // Gemini AI mode (via local /api/rewrite proxy or directly on static hosts like GitHub Pages)
     if (!state.settings.apiKey && !state.hasEnvApiKey) {
-      el.errorText.textContent = "Chưa có Gemini API Key. Hãy nhập key trong Cài đặt hoặc dùng Local Engine.";
+      el.errorText.textContent = "Chưa có Gemini API Key. Hãy nhập key trong Cài đặt hoặc dùng Free Engine.";
       el.errorBanner.classList.remove("hidden");
       return;
     }
@@ -796,7 +603,7 @@
     el.emptyState.classList.add("hidden");
     el.resultView.classList.add("hidden");
     el.loadingState.classList.remove("hidden");
-    el.loadingSub.textContent = `Đang gọi ${state.settings.model} qua Gemini Interactions API...`;
+    el.loadingSub.textContent = `Đang gọi ${state.settings.model}...`;
 
     try {
       let data;
@@ -806,22 +613,15 @@
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              text,
-              context: state.context,
-              model: state.settings.model
-            })
+            body: JSON.stringify({ text, context: "everyday", model: state.settings.model })
           },
-          20000
+          28000
         );
         data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.error || `HTTP ${response.status}`);
-        }
+        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
       } else {
         data = await callGeminiDirectFromBrowser(
           text,
-          state.context,
           state.settings.model,
           state.settings.apiKey,
           (msg) => {
@@ -831,7 +631,6 @@
       }
       data.original = text;
       renderResult(data);
-      pushHistory(text, data);
     } catch (err) {
       el.loadingState.classList.add("hidden");
       el.errorText.textContent = err.message || "Không thể kết nối server.";
@@ -942,6 +741,7 @@
         id: `${Date.now()}`,
         original: state.currentResult.original || state.lastInput,
         rewritten: text,
+        saigon: getActiveSaigonText(),
         tone: TONE_LABELS[state.activeTone] || "Everyday US",
         createdAt: Date.now()
       });
@@ -958,6 +758,7 @@
       (item) =>
         !query ||
         item.rewritten.toLowerCase().includes(query) ||
+        (item.saigon || "").toLowerCase().includes(query) ||
         item.original.toLowerCase().includes(query)
     );
     el.savedList.innerHTML = "";
@@ -981,7 +782,7 @@
 
       const origDiv = document.createElement("div");
       origDiv.className = "saved-orig";
-      origDiv.textContent = `Gốc: ${item.original}`;
+      origDiv.textContent = item.saigon ? `Sài Gòn: ${item.saigon}` : `Gốc: ${item.original}`;
 
       const actions = document.createElement("div");
       actions.className = "saved-card-actions";
@@ -1023,7 +824,10 @@
       return;
     }
     const lines = state.saved.map(
-      (item, i) => `${i + 1}. [Chuẩn Mỹ - ${item.tone}]\n   ${item.rewritten}\n   (Câu gốc: ${item.original})\n`
+      (item, i) =>
+        `${i + 1}. [Chuẩn Mỹ - ${item.tone}]\n   ${item.rewritten}\n${
+          item.saigon ? `   Nghĩa Sài Gòn: ${item.saigon}\n` : ""
+        }   (Câu gốc: ${item.original})\n`
     );
     const blob = new Blob([`SAYITLIKEUS — SỔ TAY CÂU TIẾNG ANH CHUẨN MỸ\n\n${lines.join("\n")}`], {
       type: "text/plain;charset=utf-8"
@@ -1037,7 +841,7 @@
     showToast("Đã tải file sổ tay (.txt)!");
   }
 
-  // --- Drawer & Modal Helpers ---
+  // --- Drawer & Modal ---
   function openDrawer() {
     renderSavedList();
     el.drawerBackdrop.classList.remove("hidden");
@@ -1082,7 +886,7 @@
     el.sourceInput.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
-        runRewrite();
+        runRewrite(false);
       }
     });
 
@@ -1101,7 +905,6 @@
       const pick = others[Math.floor(Math.random() * others.length)] || presets[0];
       el.sourceInput.value = pick.original;
       updateCharCount();
-      setContext(pick.context);
       runRewrite(false);
     });
 
@@ -1126,15 +929,6 @@
     el.micBtn.addEventListener("click", toggleDictation);
     el.openAiFromHintBtn.addEventListener("click", openSettings);
 
-    document.querySelectorAll(".context-chip").forEach((chip) => {
-      chip.addEventListener("click", () => {
-        setContext(chip.dataset.context);
-        if (state.currentResult) {
-          updateActiveToneView();
-        }
-      });
-    });
-
     document.querySelectorAll(".tone-tab").forEach((tab) => {
       tab.addEventListener("click", () => {
         state.activeTone = tab.dataset.tone;
@@ -1146,12 +940,6 @@
     el.speakSlowBtn.addEventListener("click", () => speakAmerican(getActiveRewrittenText(), 0.75));
     el.copyBtn.addEventListener("click", copyActiveSentence);
     el.saveBtn.addEventListener("click", toggleSaveCurrent);
-
-    el.clearHistoryBtn.addEventListener("click", () => {
-      state.history = [];
-      persistHistory();
-      showToast("Đã xóa lịch sử gần đây.");
-    });
 
     el.phrasebookBtn.addEventListener("click", openDrawer);
     el.closeDrawerBtn.addEventListener("click", closeDrawer);
@@ -1194,16 +982,19 @@
       try {
         let usedModel = model;
         if (state.hasLocalServer && !key) {
-          const r = await fetchWithTimeout("/api/rewrite", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text: "I very like coffee", context: "everyday", model })
-          }, 20000);
+          const r = await fetchWithTimeout(
+            "/api/rewrite",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ text: "I very like coffee", context: "everyday", model })
+            },
+            28000
+          );
           const j = await r.json();
           if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
           usedModel = j.model || model;
         } else {
-          // Fast step 1: validate key & discover enabled models (<1s)
           const available = await discoverAccountModels(key);
           const picked = pickBestAvailableModel(available, model);
           if (available.length) {
@@ -1212,7 +1003,6 @@
           el.keyTestResult.textContent = `2/2 Khóa hợp lệ! Đang thử gọi nhanh ${picked}...`;
           const res = await callGeminiDirectFromBrowser(
             "I very like coffee",
-            "everyday",
             picked,
             key,
             (msg) => {
@@ -1270,8 +1060,6 @@
     el.savedCountBadge.textContent = String(state.saved.length);
     updateEnginePill();
     updateCharCount();
-    renderExampleChips();
-    renderHistory();
     bindEvents();
     checkServerHealth();
   }
