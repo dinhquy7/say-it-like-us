@@ -1416,6 +1416,50 @@
     }
   }
 
+  async function translateEnglishToVietnamese(text) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    try {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=en|vi`;
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const translated = (data?.responseData?.translatedText || "").trim();
+      if (!translated || translated.toLowerCase() === text.toLowerCase()) return null;
+      return translated;
+    } catch (_) {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function softenToSaigonTone(viText, tone) {
+    if (!viText) return "";
+    let s = viText
+      .replace(/\bkhông phải\b/gi, "đâu phải")
+      .replace(/\bkhông biết\b/gi, "hông biết")
+      .replace(/\bkhông muốn\b/gi, "hông muốn")
+      .replace(/\bkhông thể\b/gi, "hông thể")
+      .replace(/\bkhông có\b/gi, "hông có")
+      .replace(/\brất mệt\b/gi, "mệt muốn xỉu")
+      .replace(/\brất đói\b/gi, "đói meo luôn")
+      .replace(/\bđi đến siêu thị\b/gi, "đi siêu thị")
+      .replace(/\bxin vui lòng\b/gi, "làm ơn")
+      .trim();
+
+    if (tone === "casual") {
+      return s.replace(/\.$/, "") + " nha!";
+    }
+    if (tone === "workplace") {
+      return viText.replace(/\.$/, "") + " nha bạn.";
+    }
+    if (tone === "texting") {
+      return s.replace(/\.$/, "") + " á";
+    }
+    return s;
+  }
+
   async function rewriteFreeSmart(inputText, context) {
     const trimmed = (inputText || "").trim();
     const presets = global.SAY_PRESETS || [];
@@ -1444,7 +1488,7 @@
           category: "vocab",
           from: trimmed,
           to: translated,
-          explanation_vi: "Phát hiện bạn nhập câu tiếng Việt → đã dịch sang tiếng Anh rồi tiếp tục chỉnh lại cho tự nhiên theo đời sống Mỹ.",
+          explanation_vi: "Phát hiện câu tiếng Việt → đã dịch sang tiếng Anh rồi chỉnh lại theo kiểu Mỹ.",
           example: translated
         });
       }
@@ -1472,12 +1516,25 @@
     const hadZeroRealFixes = !wasTranslatedFromVi && combinedChanges.length === 0;
     const result = assembleLocalResult(trimmed, finalWorking, [...combinedChanges], context, lt.used);
     result.noRealChange = hadZeroRealFixes;
+
+    // Build Saigon everyday Vietnamese meaning for all 4 tones
+    let baseVi = wasTranslatedFromVi ? trimmed : await translateEnglishToVietnamese(result.variants.everyday);
+    if (!baseVi) {
+      baseVi = "Bật Gemini AI để xem bản dịch nghĩa đời sống kiểu Sài Gòn sát sắc thái nhất nha!";
+    }
+    result.saigon_vi = {
+      everyday: softenToSaigonTone(baseVi, "everyday"),
+      casual: softenToSaigonTone(baseVi, "casual"),
+      workplace: softenToSaigonTone(baseVi, "workplace"),
+      texting: softenToSaigonTone(baseVi, "texting")
+    };
+
     if (wasTranslatedFromVi) {
       result.original_score = 20;
       result.rewritten_score = 92;
       result.detected_issue_summary_vi =
-        "Đã chuyển câu tiếng Việt của bạn sang tiếng Anh và tinh chỉnh cách diễn đạt tự nhiên theo 4 sắc thái Mỹ.";
-      result.model = "Free Hybrid Engine (Dịch Việt→Mỹ + Ngữ pháp)";
+        "Đã chuyển câu tiếng Việt sang tiếng Anh tự nhiên theo 4 sắc thái Mỹ.";
+      result.model = "Free Hybrid Engine (Việt→Mỹ)";
     } else if (result.noRealChange) {
       result.original_score = 82;
       result.rewritten_score = 86;
