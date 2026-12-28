@@ -68,7 +68,8 @@
             <p class="panel-hint">Viết thoải mái, sai đâu sửa đó</p>
           </div>
           <div class="input-header-tools">
-            <button id="micBtn" type="button" class="icon-btn" title="Nói tiếng Anh bằng micro" aria-label="Nhập bằng giọng nói tiếng Anh">
+            <button id="micLangBtn" type="button" class="lang-toggle-btn" title="Đổi ngôn ngữ nhận diện giọng nói (Anh / Việt)" aria-label="Ngôn ngữ micro hiện tại: Tiếng Anh">EN</button>
+            <button id="micBtn" type="button" class="icon-btn" title="Nói bằng micro (Anh hoặc Việt)" aria-label="Nhập bằng giọng nói">
               <svg class="icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                 <rect x="7" y="2.5" width="6" height="9.5" rx="3" stroke="currentColor" stroke-width="1.6" />
                 <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
@@ -99,7 +100,7 @@
             class="source-textarea"
             rows="5"
             maxlength="800"
-            placeholder="Ví dụ: Sorry I late because traffic jam very terrible today, please wait me 5 minutes..."
+            placeholder="Nhập câu tiếng Anh dở tệ HOẶC tiếng Việt (VD: Hôm nay tôi mệt quá, hay: Sorry I late because traffic jam...)"
             spellcheck="false"
           ></textarea>
           <div class="editor-footer">
@@ -235,6 +236,15 @@
               </div>
             </div>
           </article>
+
+          <!-- Honest Notice when Free Engine made no major edits -->
+          <div id="aiUpgradeHint" class="ai-upgrade-hint hidden">
+            <div class="ai-hint-copy">
+              <strong>Chưa cần sửa lỗi cơ bản — muốn viết lại tự nhiên sâu hơn?</strong>
+              <span>Chế độ Miễn phí chạy theo luật ngữ pháp/từ vựng phổ biến. Để AI hiểu ngữ cảnh và viết lại mượt như người Mỹ cho mọi câu bất kỳ, hãy bật <strong>Gemini AI</strong> (dùng key miễn phí từ Google AI Studio).</span>
+            </div>
+            <button id="openAiFromHintBtn" type="button" class="small-btn">Bật Gemini AI</button>
+          </div>
 
           <!-- Word-by-word Diff -->
           <section class="sub-card" aria-labelledby="diffHeading">
