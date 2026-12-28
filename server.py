@@ -20,7 +20,10 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent
 DEFAULT_PORT = int(os.environ.get("PORT", "8765"))
-GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1/interactions"
+GEMINI_ENDPOINTS = [
+    "https://generativelanguage.googleapis.com/v1/interactions",
+    "https://generativelanguage.googleapis.com/v1beta/interactions",
+]
 ALLOWED_MODELS = {"gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite"}
 
 REWRITE_SCHEMA = {
@@ -162,29 +165,40 @@ def call_gemini_rewrite(text: str, context: str, model: str, api_key: str) -> di
         },
     }
 
-    req = urllib.request.Request(
-        GEMINI_ENDPOINT,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
+    raw = None
+    last_error = "Unable to contact Gemini API"
+    for endpoint in GEMINI_ENDPOINTS:
+        headers = {
             "Content-Type": "application/json",
             "x-goog-api-key": api_key,
-        },
-        method="POST",
-    )
-
-    try:
-        with urllib.request.urlopen(req, timeout=35) as resp:
-            raw = resp.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        err_body = exc.read().decode("utf-8", errors="replace")
+        }
+        if "v1beta" in endpoint:
+            headers["Api-Revision"] = "2026-05-20"
+        req = urllib.request.Request(
+            endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
         try:
-            err_json = json.loads(err_body)
-            msg = err_json.get("error", {}).get("message") or err_body
-        except Exception:
-            msg = err_body
-        raise RuntimeError(f"Gemini API HTTP {exc.code}: {msg}") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"Network error contacting Gemini API: {exc.reason}") from exc
+            with urllib.request.urlopen(req, timeout=35) as resp:
+                raw = resp.read().decode("utf-8")
+                break
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            try:
+                err_json = json.loads(err_body)
+                msg = err_json.get("error", {}).get("message") or err_body
+            except Exception:
+                msg = err_body
+            last_error = f"Gemini API HTTP {exc.code}: {msg}"
+            if exc.code not in (400, 404):
+                raise RuntimeError(last_error) from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"Network error contacting Gemini API: {exc.reason}") from exc
+
+    if raw is None:
+        raise RuntimeError(last_error)
 
     interaction = json.loads(raw)
     output_text = extract_output_text(interaction)
