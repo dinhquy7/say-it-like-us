@@ -449,6 +449,18 @@ a:focus-visible {
   cursor: wait;
 }
 
+.icon-btn.mic-ready-pulse {
+  background: var(--surface-tint);
+  color: var(--accent);
+  border-color: var(--accent);
+  animation: micReadyRing 0.9s ease 3;
+}
+
+@keyframes micReadyRing {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(29, 78, 216, 0.35); }
+  50% { box-shadow: 0 0 0 7px rgba(29, 78, 216, 0); }
+}
+
 .sound-wave {
   display: none;
   align-items: center;
