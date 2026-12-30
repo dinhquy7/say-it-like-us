@@ -26,11 +26,14 @@
     hasLocalServer: false,
     hasEnvApiKey: false,
     recognition: null,
-    mediaRecorder: null,
+    isAiRecording: false,
     mediaStream: null,
-    audioChunks: [],
+    pcmChunks: [],
+    pcmSampleRate: 48000,
     audioContext: null,
     audioSourceNode: null,
+    audioProcessorNode: null,
+    audioSilentGain: null,
     analyserNode: null,
     meterRafId: null,
     micTimerInterval: null,
@@ -196,11 +199,11 @@
   function canUseAiAudio() {
     const hasGemini =
       state.settings.mode === "gemini" && (Boolean(state.settings.apiKey) || state.hasEnvApiKey);
-    const hasMediaRecorder =
+    const hasMicApi =
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) &&
-      typeof window.MediaRecorder !== "undefined";
-    return hasGemini && hasMediaRecorder;
+      Boolean(window.AudioContext || window.webkitAudioContext);
+    return hasGemini && hasMicApi;
   }
 
   function syncMicModeUI() {
@@ -892,6 +895,19 @@
       cancelAnimationFrame(state.meterRafId);
       state.meterRafId = null;
     }
+    if (state.audioProcessorNode) {
+      state.audioProcessorNode.onaudioprocess = null;
+      try {
+        state.audioProcessorNode.disconnect();
+      } catch (_) {}
+      state.audioProcessorNode = null;
+    }
+    if (state.audioSilentGain) {
+      try {
+        state.audioSilentGain.disconnect();
+      } catch (_) {}
+      state.audioSilentGain = null;
+    }
     // Disconnect source & suspend (NEVER close/recreate AudioContext on every tap — avoids Safari's 4-context limit!)
     if (state.audioSourceNode) {
       try {
@@ -926,29 +942,51 @@
     }
   }
 
-  function startAudioMeter(stream) {
+  function startWavCaptureAndMeter(stream) {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx || !el.micMeter) return;
-    try {
-      // Reuse a single shared AudioContext across turns so iOS/Safari never exhausts AudioContext slots
-      if (!state.audioContext || state.audioContext.state === "closed") {
-        state.audioContext = new AudioCtx();
-      }
-      const ctx = state.audioContext;
-      if (ctx.state === "suspended") {
-        ctx.resume().catch(() => {});
-      }
-      const src = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 128;
-      analyser.smoothingTimeConstant = 0.7;
-      src.connect(analyser);
-      state.audioSourceNode = src;
-      state.analyserNode = analyser;
+    if (!AudioCtx) {
+      throw new Error("Trình duyệt không hỗ trợ Web Audio API.");
+    }
+    if (!state.audioContext || state.audioContext.state === "closed") {
+      state.audioContext = new AudioCtx();
+    }
+    const ctx = state.audioContext;
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
 
+    state.pcmSampleRate = ctx.sampleRate || 48000;
+    state.pcmChunks = [];
+
+    const src = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 128;
+    analyser.smoothingTimeConstant = 0.7;
+
+    // Universal PCM capture (works identically on iOS Safari, iOS Chrome, PWA, Android & Desktop)
+    const processor = ctx.createScriptProcessor(4096, 1, 1);
+    const silentGain = ctx.createGain();
+    silentGain.gain.value = 0;
+
+    processor.onaudioprocess = (ev) => {
+      if (!state.isAiRecording) return;
+      const channelData = ev.inputBuffer.getChannelData(0);
+      state.pcmChunks.push(new Float32Array(channelData));
+    };
+
+    src.connect(analyser);
+    src.connect(processor);
+    processor.connect(silentGain);
+    silentGain.connect(ctx.destination);
+
+    state.audioSourceNode = src;
+    state.analyserNode = analyser;
+    state.audioProcessorNode = processor;
+    state.audioSilentGain = silentGain;
+
+    if (el.micMeter) {
       const data = new Uint8Array(analyser.frequencyBinCount);
       const bars = Array.from(el.micMeter.querySelectorAll("span"));
-
       const tick = () => {
         if (!state.analyserNode) return;
         state.analyserNode.getByteFrequencyData(data);
@@ -961,9 +999,68 @@
         state.meterRafId = requestAnimationFrame(tick);
       };
       tick();
-    } catch (_) {
-      // Audio meter is purely visual — ignore if AudioContext is restricted
     }
+  }
+
+  function encodePcmToWavBlob(chunks, inputSampleRate, targetSampleRate = 16000) {
+    let totalLen = 0;
+    for (let i = 0; i < chunks.length; i++) totalLen += chunks[i].length;
+    if (totalLen === 0) return null;
+
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      merged.set(chunks[i], offset);
+      offset += chunks[i].length;
+    }
+
+    // Downsample to 16kHz mono for fast upload & universal Gemini audio/wav compatibility
+    let samples = merged;
+    let outRate = inputSampleRate;
+    if (inputSampleRate > targetSampleRate) {
+      const ratio = inputSampleRate / targetSampleRate;
+      const newLen = Math.max(1, Math.floor(merged.length / ratio));
+      samples = new Float32Array(newLen);
+      for (let i = 0; i < newLen; i++) {
+        const srcIdx = i * ratio;
+        const idx0 = Math.floor(srcIdx);
+        const idx1 = Math.min(merged.length - 1, idx0 + 1);
+        const frac = srcIdx - idx0;
+        samples[i] = merged[idx0] * (1 - frac) + merged[idx1] * frac;
+      }
+      outRate = targetSampleRate;
+    }
+
+    const numSamples = samples.length;
+    const buffer = new ArrayBuffer(44 + numSamples * 2);
+    const view = new DataView(buffer);
+
+    function writeStr(pos, str) {
+      for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i));
+    }
+
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + numSamples * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true); // PCM chunk size
+    view.setUint16(20, 1, true); // PCM format
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, outRate, true);
+    view.setUint32(28, outRate * 2, true); // byte rate
+    view.setUint16(32, 2, true); // block align
+    view.setUint16(34, 16, true); // bits per sample
+    writeStr(36, "data");
+    view.setUint32(40, numSamples * 2, true);
+
+    let writePos = 44;
+    for (let i = 0; i < numSamples; i++) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(writePos, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      writePos += 2;
+    }
+
+    return new Blob([buffer], { type: "audio/wav" });
   }
 
   function detachAndClearRecognition() {
@@ -982,6 +1079,7 @@
   function abortAllMic(silent = true) {
     state.micSessionId += 1;
     state.micCancelFlag = true;
+    state.isAiRecording = false;
     clearMicTimers();
 
     const rec = detachAndClearRecognition();
@@ -991,17 +1089,7 @@
       } catch (_) {}
     }
 
-    const mr = state.mediaRecorder;
-    state.mediaRecorder = null;
-    if (mr) {
-      mr.ondataavailable = null;
-      mr.onstop = null;
-      mr.onerror = null;
-      try {
-        if (mr.state !== "inactive") mr.stop();
-      } catch (_) {}
-    }
-    state.audioChunks = [];
+    state.pcmChunks = [];
     stopAudioMeterAndStream();
 
     state.micCapturedTranscript = "";
@@ -1131,23 +1219,42 @@
   }
 
   async function startAiAudioRecording(sessionId) {
+    // Pre-create/resume AudioContext synchronously inside user gesture for iOS Safari!
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      try {
+        if (!state.audioContext || state.audioContext.state === "closed") {
+          state.audioContext = new AudioCtx();
+        }
+        if (state.audioContext.state === "suspended") {
+          state.audioContext.resume().catch(() => {});
+        }
+      } catch (_) {}
+    }
+
     // Watchdog in case getUserMedia hangs on iOS Audio Session lock
     state.micStartAckTimer = setTimeout(() => {
-      if (sessionId !== state.micSessionId || state.mediaRecorder) return;
+      if (sessionId !== state.micSessionId || state.isAiRecording) return;
       abortAllMic(true);
       recordMicError("getusermedia-timeout");
       showToast("Micro phản hồi chậm — đã tự đặt lại, bạn bấm lại Micro nhé.");
     }, 6000);
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1
-        }
-      });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        });
+      } catch (_) {
+        // Fallback for devices that reject constraint objects
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+
       if (state.micStartAckTimer) {
         clearTimeout(state.micStartAckTimer);
         state.micStartAckTimer = null;
@@ -1158,45 +1265,11 @@
       }
 
       state.mediaStream = stream;
-      state.audioChunks = [];
       state.micCancelFlag = false;
+      state.isAiRecording = true;
 
-      const chosenMime = pickRecorderMimeType();
-      const mr = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
-      state.mediaRecorder = mr;
+      startWavCaptureAndMeter(stream);
 
-      mr.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          state.audioChunks.push(ev.data);
-        }
-      };
-
-      mr.onerror = () => {
-        if (sessionId !== state.micSessionId) return;
-        abortAllMic(true);
-        recordMicError("recorder-error");
-        showToast("Lỗi khi thu âm, hãy thử lại nhé.");
-      };
-
-      mr.onstop = () => {
-        const wasCancelled = state.micCancelFlag || sessionId !== state.micSessionId;
-        const mime = mr.mimeType || chosenMime || "audio/webm";
-        const chunks = state.audioChunks.slice();
-        state.audioChunks = [];
-        state.mediaRecorder = null;
-        clearMicTimers();
-        stopAudioMeterAndStream();
-
-        if (wasCancelled) {
-          setMicUIState("idle");
-          return;
-        }
-        const blob = new Blob(chunks, { type: mime });
-        processAiAudioBlob(blob, sessionId);
-      };
-
-      // Omit timeslice so iOS Safari writes a clean, complete MP4/AAC container without hanging onstop
-      mr.start();
       state.micStartedAt = Date.now();
       el.micTimer.textContent = "0:00";
       setMicUIState("listening", "Thu âm AI", {
@@ -1204,7 +1277,6 @@
         showMeter: true,
         showActions: true
       });
-      startAudioMeter(stream);
 
       state.micTimerInterval = setInterval(() => {
         if (sessionId !== state.micSessionId) return;
@@ -1221,46 +1293,32 @@
       if (err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
         showToast("Bạn chưa cấp quyền Micro cho trình duyệt.");
       } else {
-        showToast("Không mở được Micro — hãy thử bấm lại hoặc đổi sang chế độ EN/VI.");
+        showToast(`Không mở được Micro (${err?.name || "lỗi thiết bị"}) — hãy thử chế độ EN/VI.`);
       }
     }
   }
 
   function finishAiAudioRecording() {
-    if (!state.mediaRecorder || state.micState !== "listening") return;
+    if (!state.isAiRecording || state.micState !== "listening") return;
     const sid = state.micSessionId;
-    const mr = state.mediaRecorder;
-    state.micCancelFlag = false;
-    setMicUIState("processing", "Đang đóng gói âm thanh...", { showCancelOnly: true });
+    const chunks = state.pcmChunks.slice();
+    const rate = state.pcmSampleRate || 48000;
 
-    // Safety fallback if iOS MediaRecorder fails to emit onstop
-    state.micStopFallbackTimer = setTimeout(() => {
-      if (sid !== state.micSessionId || !state.mediaRecorder) return;
-      const fallbackChunks = state.audioChunks.slice();
-      const mime = mr.mimeType || "audio/webm";
-      abortAllMic(true);
-      if (fallbackChunks.length) {
-        const freshSid = ++state.micSessionId;
-        processAiAudioBlob(new Blob(fallbackChunks, { type: mime }), freshSid);
-      } else {
-        showToast("Micro bị treo khi dừng — đã tự đặt lại, bạn bấm thu âm lại nhé.");
-      }
-    }, 2500);
+    state.isAiRecording = false;
+    state.pcmChunks = [];
+    clearMicTimers();
+    stopAudioMeterAndStream();
 
-    try {
-      if (mr.state !== "inactive") {
-        if (typeof mr.requestData === "function") {
-          try {
-            mr.requestData();
-          } catch (_) {}
-        }
-        mr.stop();
-      } else {
-        abortAllMic(true);
-      }
-    } catch (_) {
-      abortAllMic(true);
+    setMicUIState("processing", "Đang xử lý âm thanh...", { showCancelOnly: true });
+
+    const wavBlob = encodePcmToWavBlob(chunks, rate, 16000);
+    if (!wavBlob || wavBlob.size < 2000) {
+      setMicUIState("idle");
+      showToast("Chưa thu được âm thanh rõ — hãy nói gần micro ít nhất 1 giây rồi bấm Xong nhé.");
+      return;
     }
+
+    processAiAudioBlob(wavBlob, sid);
   }
 
   // --- Mode 2: Direct Speech (Web Speech API with Multi-Sentence Stitching & Edit-First UX) ---
@@ -1475,8 +1533,10 @@
 
     // If currently listening, finish cleanly
     if (state.micState === "listening") {
-      if (state.mediaRecorder) {
+      if (state.isAiRecording) {
         finishAiAudioRecording();
+      } else if (state.micMode === "ai") {
+        abortAllMic(false);
       } else {
         finishDirectSpeech();
       }
@@ -1784,7 +1844,8 @@
 
     if (el.micFinishBtn) {
       el.micFinishBtn.addEventListener("click", () => {
-        if (state.mediaRecorder) finishAiAudioRecording();
+        if (state.isAiRecording) finishAiAudioRecording();
+        else if (state.micMode === "ai") abortAllMic(false);
         else finishDirectSpeech();
       });
     }
