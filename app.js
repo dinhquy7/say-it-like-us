@@ -7,7 +7,8 @@
 
   const STORAGE_KEYS = {
     saved: "sayitlikeus_saved_v1",
-    settings: "sayitlikeus_settings_v1"
+    settings: "sayitlikeus_settings_v1",
+    micReloadFlag: "sayitlikeus_mic_reloaded_v1"
   };
 
   const TONE_LABELS = {
@@ -34,6 +35,7 @@
     micCancelFlag: false,
     micCooldownUntil: 0,
     micState: "idle", // "idle" | "listening" | "processing"
+    micUsedInPage: false,
     micSessionId: 0,
     micLastTapAt: 0,
     micWatchdogTimer: null,
@@ -1390,7 +1392,7 @@
       } catch (_) {}
     }
 
-    // If currently listening, finish cleanly
+    // If currently listening, finish cleanly (do NOT reload while stopping an active recording)
     if (state.micState === "listening") {
       if (state.mediaRecorder) {
         finishAiAudioRecording();
@@ -1401,6 +1403,21 @@
       }
       return;
     }
+
+    // iOS Chrome workaround: mic works cleanly on the 1st turn of a fresh page load.
+    // On any subsequent mic tap, refresh the page to reset the browser Audio Session and clear the input box.
+    if (state.micUsedInPage) {
+      abortAllMic(true);
+      el.sourceInput.value = "";
+      try {
+        sessionStorage.setItem(STORAGE_KEYS.micReloadFlag, "1");
+      } catch (_) {}
+      window.location.reload();
+      return;
+    }
+
+    // Mark that this page load has now used the microphone once
+    state.micUsedInPage = true;
 
     // Fresh start: clear previous text for a clean new turn
     const sessionId = ++state.micSessionId;
@@ -1902,6 +1919,22 @@
     el.savedCountBadge.textContent = String(state.saved.length);
     updateEnginePill();
     initDefaultMicMode();
+
+    let reloadedForMic = false;
+    try {
+      reloadedForMic = sessionStorage.getItem(STORAGE_KEYS.micReloadFlag) === "1";
+      if (reloadedForMic) {
+        sessionStorage.removeItem(STORAGE_KEYS.micReloadFlag);
+      }
+    } catch (_) {}
+
+    if (reloadedForMic) {
+      el.sourceInput.value = "";
+      el.micBtn.classList.add("mic-ready-pulse");
+      setTimeout(() => el.micBtn.classList.remove("mic-ready-pulse"), 2800);
+      showToast("Đã làm mới trang & xóa ô nhập — chạm Micro để nói ngay!");
+    }
+
     updateCharCount();
     bindEvents();
     checkServerHealth().then(() => initDefaultMicMode());
