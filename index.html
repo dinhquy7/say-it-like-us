@@ -75,8 +75,8 @@
             <p class="panel-hint">Viết thoải mái, sai đâu sửa đó</p>
           </div>
           <div class="input-header-tools">
-            <button id="micLangBtn" type="button" class="lang-toggle-btn" title="Đổi ngôn ngữ nhận diện giọng nói (Anh / Việt)" aria-label="Ngôn ngữ micro hiện tại: Tiếng Anh">EN</button>
-            <button id="micBtn" type="button" class="icon-btn mic-btn" title="Nói bằng micro (Anh hoặc Việt)" aria-label="Nhập bằng giọng nói">
+            <button id="micLangBtn" type="button" class="lang-toggle-btn" title="Chuyển chế độ Micro: Thu âm AI / Nói trực tiếp EN / VI" aria-label="Chế độ micro hiện tại">EN</button>
+            <button id="micBtn" type="button" class="icon-btn mic-btn" title="Thu âm hoặc nói bằng micro" aria-label="Nhập bằng giọng nói">
               <svg class="icon-sm mic-icon-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                 <rect x="7" y="2.5" width="6" height="9.5" rx="3" stroke="currentColor" stroke-width="1.6" />
                 <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
@@ -88,10 +88,20 @@
           </div>
         </div>
 
-        <!-- Live Mic Status Bar (Listening / Processing) -->
+        <!-- Live Mic Status Bar (AI Audio Recording / Direct Speech / Processing) -->
         <div id="micStatusBar" class="mic-status-bar hidden" role="status" aria-live="polite">
-          <span class="mic-status-dot" aria-hidden="true"></span>
-          <span id="micStatusText" class="mic-status-text">Đang nghe... (chạm micro để dừng)</span>
+          <div class="mic-status-left">
+            <span class="mic-status-dot" aria-hidden="true"></span>
+            <span id="micStatusText" class="mic-status-text">Đang nghe...</span>
+            <span id="micTimer" class="mic-timer hidden">0:00</span>
+          </div>
+          <div class="mic-status-right">
+            <div id="micMeter" class="mic-meter hidden" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <button id="micCancelBtn" type="button" class="mic-bar-btn hidden">Hủy</button>
+            <button id="micFinishBtn" type="button" class="mic-bar-btn mic-bar-done hidden">Xong</button>
+          </div>
         </div>
 
         <!-- Textarea -->
