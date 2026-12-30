@@ -30,6 +30,7 @@
     mediaStream: null,
     audioChunks: [],
     audioContext: null,
+    audioSourceNode: null,
     analyserNode: null,
     meterRafId: null,
     micTimerInterval: null,
@@ -39,6 +40,8 @@
     micSessionId: 0,
     micLastTapAt: 0,
     micWatchdogTimer: null,
+    micStartAckTimer: null,
+    micStopFallbackTimer: null,
     micStartDelayTimer: null,
     micProcessingTimer: null,
     micConsecutiveErrors: 0,
@@ -824,10 +827,11 @@
     const showTimer = Boolean(options.showTimer);
     const showMeter = Boolean(options.showMeter);
     const showActions = Boolean(options.showActions);
+    const showCancelOnly = Boolean(options.showCancelOnly);
 
     el.micTimer.classList.toggle("hidden", !showTimer);
     el.micMeter.classList.toggle("hidden", !showMeter);
-    el.micCancelBtn.classList.toggle("hidden", !showActions);
+    el.micCancelBtn.classList.toggle("hidden", !(showActions || showCancelOnly));
     el.micFinishBtn.classList.toggle("hidden", !showActions);
 
     if (nextState === "listening") {
@@ -861,6 +865,14 @@
       clearTimeout(state.micWatchdogTimer);
       state.micWatchdogTimer = null;
     }
+    if (state.micStartAckTimer) {
+      clearTimeout(state.micStartAckTimer);
+      state.micStartAckTimer = null;
+    }
+    if (state.micStopFallbackTimer) {
+      clearTimeout(state.micStopFallbackTimer);
+      state.micStopFallbackTimer = null;
+    }
     if (state.micStartDelayTimer) {
       clearTimeout(state.micStartDelayTimer);
       state.micStartDelayTimer = null;
@@ -880,16 +892,30 @@
       cancelAnimationFrame(state.meterRafId);
       state.meterRafId = null;
     }
-    if (state.audioContext) {
+    // Disconnect source & suspend (NEVER close/recreate AudioContext on every tap — avoids Safari's 4-context limit!)
+    if (state.audioSourceNode) {
       try {
-        state.audioContext.close();
+        state.audioSourceNode.disconnect();
       } catch (_) {}
-      state.audioContext = null;
+      state.audioSourceNode = null;
+    }
+    if (state.analyserNode) {
+      try {
+        state.analyserNode.disconnect();
+      } catch (_) {}
       state.analyserNode = null;
+    }
+    if (state.audioContext && state.audioContext.state === "running") {
+      try {
+        state.audioContext.suspend();
+      } catch (_) {}
     }
     if (state.mediaStream) {
       try {
-        state.mediaStream.getTracks().forEach((t) => t.stop());
+        state.mediaStream.getTracks().forEach((t) => {
+          t.enabled = false;
+          t.stop();
+        });
       } catch (_) {}
       state.mediaStream = null;
     }
@@ -904,13 +930,20 @@
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx || !el.micMeter) return;
     try {
-      const ctx = new AudioCtx();
+      // Reuse a single shared AudioContext across turns so iOS/Safari never exhausts AudioContext slots
+      if (!state.audioContext || state.audioContext.state === "closed") {
+        state.audioContext = new AudioCtx();
+      }
+      const ctx = state.audioContext;
+      if (ctx.state === "suspended") {
+        ctx.resume().catch(() => {});
+      }
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 128;
       analyser.smoothingTimeConstant = 0.7;
       src.connect(analyser);
-      state.audioContext = ctx;
+      state.audioSourceNode = src;
       state.analyserNode = analyser;
 
       const data = new Uint8Array(analyser.frequencyBinCount);
@@ -1098,6 +1131,14 @@
   }
 
   async function startAiAudioRecording(sessionId) {
+    // Watchdog in case getUserMedia hangs on iOS Audio Session lock
+    state.micStartAckTimer = setTimeout(() => {
+      if (sessionId !== state.micSessionId || state.mediaRecorder) return;
+      abortAllMic(true);
+      recordMicError("getusermedia-timeout");
+      showToast("Micro phản hồi chậm — đã tự đặt lại, bạn bấm lại Micro nhé.");
+    }, 6000);
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -1107,6 +1148,10 @@
           channelCount: 1
         }
       });
+      if (state.micStartAckTimer) {
+        clearTimeout(state.micStartAckTimer);
+        state.micStartAckTimer = null;
+      }
       if (sessionId !== state.micSessionId) {
         stream.getTracks().forEach((t) => t.stop());
         return;
@@ -1150,7 +1195,8 @@
         processAiAudioBlob(blob, sessionId);
       };
 
-      mr.start(250);
+      // Omit timeslice so iOS Safari writes a clean, complete MP4/AAC container without hanging onstop
+      mr.start();
       state.micStartedAt = Date.now();
       el.micTimer.textContent = "0:00";
       setMicUIState("listening", "Thu âm AI", {
@@ -1175,18 +1221,42 @@
       if (err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
         showToast("Bạn chưa cấp quyền Micro cho trình duyệt.");
       } else {
-        showToast("Không mở được Micro — hãy thử đổi sang chế độ nói trực tiếp EN/VI.");
+        showToast("Không mở được Micro — hãy thử bấm lại hoặc đổi sang chế độ EN/VI.");
       }
     }
   }
 
   function finishAiAudioRecording() {
     if (!state.mediaRecorder || state.micState !== "listening") return;
+    const sid = state.micSessionId;
+    const mr = state.mediaRecorder;
     state.micCancelFlag = false;
-    setMicUIState("processing", "Đang đóng gói âm thanh...");
+    setMicUIState("processing", "Đang đóng gói âm thanh...", { showCancelOnly: true });
+
+    // Safety fallback if iOS MediaRecorder fails to emit onstop
+    state.micStopFallbackTimer = setTimeout(() => {
+      if (sid !== state.micSessionId || !state.mediaRecorder) return;
+      const fallbackChunks = state.audioChunks.slice();
+      const mime = mr.mimeType || "audio/webm";
+      abortAllMic(true);
+      if (fallbackChunks.length) {
+        const freshSid = ++state.micSessionId;
+        processAiAudioBlob(new Blob(fallbackChunks, { type: mime }), freshSid);
+      } else {
+        showToast("Micro bị treo khi dừng — đã tự đặt lại, bạn bấm thu âm lại nhé.");
+      }
+    }, 2500);
+
     try {
-      if (state.mediaRecorder.state !== "inactive") {
-        state.mediaRecorder.stop();
+      if (mr.state !== "inactive") {
+        if (typeof mr.requestData === "function") {
+          try {
+            mr.requestData();
+          } catch (_) {}
+        }
+        mr.stop();
+      } else {
+        abortAllMic(true);
       }
     } catch (_) {
       abortAllMic(true);
@@ -1256,12 +1326,20 @@
 
     rec.onstart = () => {
       if (sessionId !== state.micSessionId) return;
+      if (state.micStartAckTimer) {
+        clearTimeout(state.micStartAckTimer);
+        state.micStartAckTimer = null;
+      }
       setMicUIState("listening", null, { showActions: true });
       armMicWatchdog(sessionId);
     };
 
     rec.onresult = (event) => {
       if (sessionId !== state.micSessionId) return;
+      if (state.micStartAckTimer) {
+        clearTimeout(state.micStartAckTimer);
+        state.micStartAckTimer = null;
+      }
       armMicWatchdog(sessionId);
 
       let interimText = "";
@@ -1286,7 +1364,21 @@
 
     rec.onspeechend = () => {
       if (sessionId !== state.micSessionId) return;
-      setMicUIState("processing", "Đang nhận diện...");
+      setMicUIState("processing", "Đang nhận diện...", { showCancelOnly: true });
+      // Crucial iOS fix: if onend never fires after onspeechend (classic 3rd-tap hang), finalize within 2.2s!
+      if (state.micStopFallbackTimer) clearTimeout(state.micStopFallbackTimer);
+      state.micStopFallbackTimer = setTimeout(() => {
+        if (sessionId !== state.micSessionId) return;
+        const captured = (finalText || state.micCapturedTranscript || "").trim();
+        abortAllMic(true);
+        if (captured) {
+          state.micConsecutiveErrors = 0;
+          el.sourceInput.value = stitchTranscript("", captured).slice(0, 800);
+          updateCharCount();
+          nudgeRewriteButton();
+          showToast("Đã chép lời! Bạn có thể sửa chữ rồi bấm Chuyển sang chuẩn Mỹ.");
+        }
+      }, 2200);
     };
 
     rec.onerror = (event) => {
@@ -1374,6 +1466,13 @@
 
     if (state.micState === "processing") return;
 
+    // Release any active TTS Audio Session on iOS before opening microphone!
+    if ("speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+    }
+
     // If currently listening, finish cleanly
     if (state.micState === "listening") {
       if (state.mediaRecorder) {
@@ -1384,7 +1483,7 @@
       return;
     }
 
-    // Fresh start: always clear previous text for a clean new turn, dismiss iOS keyboard, wait 100ms
+    // Fresh start: clear previous text for a clean new turn
     const sessionId = ++state.micSessionId;
     clearMicTimers();
     const stale = detachAndClearRecognition();
@@ -1393,20 +1492,30 @@
         stale.abort();
       } catch (_) {}
     }
+    stopAudioMeterAndStream();
 
     state.micCapturedTranscript = "";
     state.micBaseText = "";
     el.sourceInput.value = "";
     updateCharCount();
-    el.sourceInput.blur();
+
+    const wasKeyboardOpen = document.activeElement === el.sourceInput;
+    if (wasKeyboardOpen) {
+      el.sourceInput.blur();
+    }
 
     // Branch A: AI Audio Recording (default when Gemini AI is enabled)
     if (state.micMode === "ai" && canUseAiAudio()) {
       setMicUIState("listening", "Đang mở Micro AI...", { showTimer: true, showActions: true });
-      state.micStartDelayTimer = setTimeout(() => {
-        if (sessionId !== state.micSessionId) return;
+      // Call synchronously inside user gesture when keyboard isn't open so iOS never drops gesture token!
+      if (wasKeyboardOpen) {
+        state.micStartDelayTimer = setTimeout(() => {
+          if (sessionId !== state.micSessionId) return;
+          startAiAudioRecording(sessionId);
+        }, MIC_BLUR_DELAY_MS);
+      } else {
         startAiAudioRecording(sessionId);
-      }, MIC_BLUR_DELAY_MS);
+      }
       return;
     }
 
@@ -1418,8 +1527,7 @@
       return;
     }
 
-    setMicUIState("listening", null, { showActions: true });
-    state.micStartDelayTimer = setTimeout(() => {
+    const launchDirectSpeech = () => {
       if (sessionId !== state.micSessionId) return;
       const freshRec = createRecognition(sessionId);
       if (!freshRec) {
@@ -1428,6 +1536,25 @@
       }
       state.recognition = freshRec;
       armMicWatchdog(sessionId);
+
+      // Start-Ack Watchdog: if iOS Web Speech engine silently deadlocks on 3rd+ tap (never fires onstart),
+      // auto-reset within 3.5s and seamlessly switch to AI Audio mode if Gemini AI is available!
+      state.micStartAckTimer = setTimeout(() => {
+        if (sessionId !== state.micSessionId) return;
+        abortAllMic(true);
+        recordMicError("start-ack-timeout");
+        if (canUseAiAudio()) {
+          state.micMode = "ai";
+          state.settings.micMode = "ai";
+          persistSettings();
+          syncMicModeUI();
+          showToast("Web Speech bị trình duyệt treo — đã tự chuyển sang Thu âm AI ổn định hơn! Bấm lại Micro nhé.");
+        } else {
+          if (el.iosMicTip) el.iosMicTip.classList.remove("hidden");
+          showToast("Trình duyệt bị kẹt Web Speech — đã tự đặt lại. Bấm Micro thử lại hoặc dùng Micro bàn phím!");
+        }
+      }, 3500);
+
       try {
         freshRec.start();
       } catch (err) {
@@ -1437,7 +1564,14 @@
         recordMicError(err?.name || "start-error");
         showToast("Micro chưa kịp khởi động, hãy chạm lại sau 1 giây nhé.");
       }
-    }, MIC_BLUR_DELAY_MS);
+    };
+
+    setMicUIState("listening", null, { showActions: true });
+    if (wasKeyboardOpen) {
+      state.micStartDelayTimer = setTimeout(launchDirectSpeech, MIC_BLUR_DELAY_MS);
+    } else {
+      launchDirectSpeech();
+    }
   }
 
   // --- Copy & Phrasebook ---
@@ -1829,6 +1963,18 @@
     el.drawerBackdrop.addEventListener("click", () => {
       closeDrawer();
       closeSettings();
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && state.micState !== "idle") {
+        abortAllMic(true);
+      }
+    });
+
+    window.addEventListener("pagehide", () => {
+      if (state.micState !== "idle") {
+        abortAllMic(true);
+      }
     });
 
     document.addEventListener("keydown", (e) => {
