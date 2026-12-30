@@ -125,27 +125,57 @@ def parse_json_clean(text: str) -> dict:
     return json.loads(cleaned.strip())
 
 
-def call_gemini_rewrite(text: str, context: str, model: str, api_key: str) -> dict:
+def call_gemini_rewrite(
+    text: str,
+    context: str,
+    model: str,
+    api_key: str,
+    audio_base64: str = "",
+    audio_mime_type: str = "",
+) -> dict:
     chosen_model = model if (model in ALLOWED_MODELS or model.startswith("gemini-")) else "gemini-helium"
-    user_prompt = (
-        f"Context/Situation: {context}\n"
-        f"User input (may be broken English, Vietnamese, or mixed):\n\"\"\"\n{text}\n\"\"\"\n\n"
-        "Convert this into realistic everyday American English across all 4 variants "
-        "(everyday, casual, workplace, texting) and explain every key grammar/vocab fix in Vietnamese."
-    )
+    is_audio = bool(audio_base64 and audio_mime_type)
+
+    schema = json.loads(json.dumps(REWRITE_SCHEMA))
+    if is_audio:
+        schema["properties"]["transcript"] = {"type": "string"}
+        schema["required"] = ["transcript"] + list(schema["required"])
+        user_prompt = (
+            "Listen to this audio clip (accented English, Vietnamese, or mixed). "
+            "Transcribe what the speaker said in `transcript`, then rewrite their intended meaning into "
+            "natural everyday American English across all 4 variants and Saigon Vietnamese meanings."
+        )
+        interactions_input = [
+            {"type": "text", "text": user_prompt},
+            {"type": "audio", "data": audio_base64, "mime_type": audio_mime_type},
+        ]
+        gc_parts = [
+            {"text": user_prompt},
+            {"inlineData": {"mimeType": audio_mime_type, "data": audio_base64}},
+        ]
+    else:
+        user_prompt = (
+            f"Context/Situation: {context}\n"
+            f"User input (may be broken English, Vietnamese, or mixed):\n\"\"\"\n{text}\n\"\"\"\n\n"
+            "Convert this into realistic everyday American English across all 4 variants "
+            "(everyday, casual, workplace, texting) and Saigon Vietnamese meanings."
+        )
+        interactions_input = user_prompt
+        gc_parts = [{"text": user_prompt}]
+
     payload = {
         "model": chosen_model,
         "system_instruction": SYSTEM_INSTRUCTION,
-        "input": user_prompt,
+        "input": interactions_input,
         "store": False,
         "response_format": {
             "type": "text",
             "mime_type": "application/json",
-            "schema": REWRITE_SCHEMA,
+            "schema": schema,
         },
         "generation_config": {
             "thinking_level": "minimal" if ("lite" in chosen_model or "3.6-flash" in chosen_model) else "low",
-            "max_output_tokens": 1600,
+            "max_output_tokens": 1100,
         },
     }
 
@@ -201,11 +231,11 @@ def call_gemini_rewrite(text: str, context: str, model: str, api_key: str) -> di
             gc_url = f"https://generativelanguage.googleapis.com/v1beta/models/{picked}:generateContent"
             gc_payload = {
                 "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
-                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                "contents": [{"role": "user", "parts": gc_parts}],
                 "generationConfig": {
                     "responseMimeType": "application/json",
-                    "responseSchema": REWRITE_SCHEMA,
-                    "maxOutputTokens": 1800,
+                    "responseSchema": schema,
+                    "maxOutputTokens": 1100,
                 },
             }
             gc_req = urllib.request.Request(
@@ -267,7 +297,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             return
 
         content_length = int(self.headers.get("Content-Length", "0"))
-        if content_length <= 0 or content_length > 65536:
+        if content_length <= 0 or content_length > 15_000_000:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid request payload size"})
             return
 
@@ -278,23 +308,32 @@ class AppHandler(SimpleHTTPRequestHandler):
             return
 
         text = str(body.get("text", "")).strip()
+        audio_base64 = str(body.get("audio_base64", "")).strip()
+        audio_mime_type = str(body.get("audio_mime_type", "")).strip()
         context = str(body.get("context", "everyday")).strip() or "everyday"
         model = str(body.get("model", "gemini-helium")).strip() or "gemini-helium"
         api_key = (self.headers.get("X-Gemini-Api-Key") or os.environ.get("GEMINI_API_KEY") or "").strip()
 
-        if not text:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Please provide an English sentence to rewrite."})
+        if not text and not audio_base64:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Please provide an English sentence or audio clip."})
             return
 
         if not api_key:
             self._send_json(
                 HTTPStatus.UNAUTHORIZED,
-                {"error": "Missing Gemini API key. Add your key in Settings or switch to Local Smart Engine."},
+                {"error": "Missing Gemini API key. Add your key in Settings or switch to Free Smart Engine."},
             )
             return
 
         try:
-            result = call_gemini_rewrite(text=text, context=context, model=model, api_key=api_key)
+            result = call_gemini_rewrite(
+                text=text,
+                context=context,
+                model=model,
+                api_key=api_key,
+                audio_base64=audio_base64,
+                audio_mime_type=audio_mime_type,
+            )
             self._send_json(HTTPStatus.OK, result)
         except Exception as exc:
             self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
