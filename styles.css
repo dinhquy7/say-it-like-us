@@ -405,6 +405,12 @@ a:focus-visible {
   color: var(--coral);
 }
 
+.lang-toggle-btn.ai-mode {
+  background: var(--surface-tint);
+  border-color: #93C5FD;
+  color: var(--accent);
+}
+
 .ai-upgrade-hint {
   display: flex;
   align-items: center;
@@ -488,10 +494,11 @@ a:focus-visible {
 .mic-status-bar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   margin-bottom: 10px;
-  padding: 7px 12px;
-  border-radius: 10px;
+  padding: 7px 11px;
+  border-radius: 11px;
   background: #FEF2F2;
   border: 1px solid #FECACA;
   color: #B91C1C;
@@ -499,10 +506,81 @@ a:focus-visible {
   font-weight: 600;
 }
 
+.mic-status-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.mic-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mic-timer {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(185, 28, 28, 0.1);
+}
+
+.mic-status-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mic-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 18px;
+  padding: 0 4px;
+}
+
+.mic-meter span {
+  width: 3px;
+  height: 4px;
+  border-radius: 99px;
+  background: currentColor;
+  transition: height 0.08s ease;
+}
+
+.mic-bar-btn {
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(185, 28, 28, 0.28);
+  background: #FFFFFF;
+  color: #991B1B;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.mic-bar-done {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+}
+
 .mic-status-bar.is-processing {
   background: var(--surface-tint);
   border-color: #BFDBFE;
   color: var(--accent-hover);
+}
+
+.primary-btn.pulse-ready {
+  animation: readyNudge 0.8s ease 2;
+}
+
+@keyframes readyNudge {
+  0%, 100% { box-shadow: 0 6px 18px -6px rgba(29, 78, 216, 0.55); }
+  50% { box-shadow: 0 0 0 5px rgba(29, 78, 216, 0.22); }
 }
 
 .mic-status-dot {
