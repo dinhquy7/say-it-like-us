@@ -215,11 +215,11 @@
       el.micLangBtn.textContent = "VI";
       el.micLangBtn.classList.add("vi-mode");
       el.micLangBtn.setAttribute("aria-label", "Chế độ micro hiện tại: Nói trực tiếp Tiếng Việt");
-      el.micLangBtn.title = "Nói trực tiếp Tiếng Việt (tự nối câu, chỉnh chữ trước khi gửi). Bấm để đổi.";
+      el.micLangBtn.title = "Nói trực tiếp Tiếng Việt (mỗi lần bấm Mic là một lượt nói mới). Bấm để đổi.";
     } else {
       el.micLangBtn.textContent = "EN";
       el.micLangBtn.setAttribute("aria-label", "Chế độ micro hiện tại: Nói trực tiếp Tiếng Anh");
-      el.micLangBtn.title = "Nói trực tiếp Tiếng Anh (tự nối câu, chỉnh chữ trước khi gửi). Bấm để đổi.";
+      el.micLangBtn.title = "Nói trực tiếp Tiếng Anh (mỗi lần bấm Mic là một lượt nói mới). Bấm để đổi.";
     }
   }
 
@@ -1224,10 +1224,10 @@
       const base = state.micBaseText;
       abortAllMic(true);
       if (captured) {
-        el.sourceInput.value = stitchTranscript(base, captured).slice(0, 800);
+        el.sourceInput.value = stitchTranscript("", captured).slice(0, 800);
         updateCharCount();
         nudgeRewriteButton();
-        showToast("Đã nhận xong — bạn có thể nói nối tiếp, sửa chữ hoặc bấm Chuyển sang chuẩn Mỹ!");
+        showToast("Đã nhận lời nói — sửa chữ nếu cần rồi bấm Chuyển sang chuẩn Mỹ!");
       } else {
         showToast("Hết thời gian chờ âm thanh, chạm micro để thử lại nhé.");
       }
@@ -1329,11 +1329,7 @@
           if (sessionId !== state.micSessionId) return;
           setMicUIState("idle");
           nudgeRewriteButton();
-          showToast(
-            base
-              ? "Đã nối thêm câu! Bấm Mic để nói tiếp hoặc bấm Chuyển sang chuẩn Mỹ."
-              : "Đã chép lời! Bạn có thể sửa chữ, bấm Mic nói tiếp hoặc bấm Chuyển sang chuẩn Mỹ."
-          );
+          showToast("Đã chép lời! Bạn có thể sửa chữ rồi bấm Chuyển sang chuẩn Mỹ.");
         }, MIC_PROCESSING_LOCK_MS);
       } else {
         setMicUIState("idle");
@@ -1388,7 +1384,7 @@
       return;
     }
 
-    // Fresh start: dismiss iOS virtual keyboard first, wait 100ms
+    // Fresh start: always clear previous text for a clean new turn, dismiss iOS keyboard, wait 100ms
     const sessionId = ++state.micSessionId;
     clearMicTimers();
     const stale = detachAndClearRecognition();
@@ -1399,7 +1395,9 @@
     }
 
     state.micCapturedTranscript = "";
-    state.micBaseText = el.sourceInput.value.trim();
+    state.micBaseText = "";
+    el.sourceInput.value = "";
+    updateCharCount();
     el.sourceInput.blur();
 
     // Branch A: AI Audio Recording (default when Gemini AI is enabled)
@@ -1695,11 +1693,11 @@
       syncMicModeUI();
 
       if (state.micMode === "ai") {
-        showToast("Micro: Thu âm AI (hiểu cả tiếng Anh giọng Việt & pha Việt–Anh)");
+        showToast("Micro: Thu âm AI (mỗi lần bấm là một lượt nói mới)");
       } else if (state.micMode === "vi") {
-        showToast("Micro: Nói trực tiếp Tiếng Việt (tự nối câu, chỉnh chữ trước khi gửi)");
+        showToast("Micro: Nói trực tiếp Tiếng Việt (mỗi lần bấm là một lượt nói mới)");
       } else {
-        showToast("Micro: Nói trực tiếp Tiếng Anh (tự nối câu, chỉnh chữ trước khi gửi)");
+        showToast("Micro: Nói trực tiếp Tiếng Anh (mỗi lần bấm là một lượt nói mới)");
       }
     });
 
