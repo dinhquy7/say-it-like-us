@@ -1,11 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180">
   <defs>
-    <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#1D4ED8"/>
-      <stop offset="68%" stop-color="#1E3A8A"/>
-      <stop offset="100%" stop-color="#C2410C"/>
+      <stop offset="72%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#B4482A"/>
     </linearGradient>
   </defs>
-  <rect width="180" height="180" rx="40" fill="url(#g)"/>
-  <text x="90" y="108" text-anchor="middle" fill="#FFFFFF" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="700" font-size="68" letter-spacing="3">US</text>
+  <rect width="180" height="180" rx="40" fill="url(#bg)"/>
+  <path d="M52 34h76c13.3 0 24 10.7 24 24v55c0 13.3-10.7 24-24 24H76l-29 20v-20h-1c-10 0-18-8-18-18V58c0-13.3 10.7-24 24-24Z" fill="#FAF8F5"/>
+  <text x="64" y="106" text-anchor="middle" fill="#1D4ED8" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-weight="800" font-size="56">U</text>
+  <text x="115" y="106" text-anchor="middle" fill="#C2410C" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-weight="800" font-size="56">S</text>
 </svg>
