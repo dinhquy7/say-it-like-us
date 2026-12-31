@@ -1060,14 +1060,25 @@
     }
   }
 
-  async function startAiAudioRecording(sessionId) {
+  function showMicReadyFallback(msg) {
+    state.micUsedInPage = false;
+    el.micBtn.classList.add("mic-ready-pulse");
+    setTimeout(() => el.micBtn.classList.remove("mic-ready-pulse"), 2800);
+    showToast(msg || "Đã làm mới trang — chạm Micro để bắt đầu nói!");
+  }
+
+  async function startAiAudioRecording(sessionId, isAutoStart = false) {
     // Watchdog in case getUserMedia hangs
     state.micStartAckTimer = setTimeout(() => {
       if (sessionId !== state.micSessionId || state.mediaRecorder) return;
       abortAllMic(true);
+      if (isAutoStart) {
+        showMicReadyFallback();
+        return;
+      }
       recordMicError("getusermedia-timeout");
       showToast("Micro phản hồi chậm — đã tự đặt lại, bạn bấm lại Micro nhé.");
-    }, 6000);
+    }, isAutoStart ? 2500 : 6000);
 
     try {
       // Bare-metal getUserMedia({ audio: true }) — ZERO AudioContext, ZERO ScriptProcessor, ZERO CPU lag!
@@ -1082,6 +1093,7 @@
         return;
       }
 
+      state.micUsedInPage = true;
       state.mediaStream = stream;
       state.audioChunks = [];
       state.micCancelFlag = false;
@@ -1141,6 +1153,11 @@
     } catch (err) {
       if (sessionId !== state.micSessionId) return;
       abortAllMic(true);
+      if (isAutoStart) {
+        // Browser gesture policy blocked auto-start after reload — fall back cleanly so 1 tap starts immediately!
+        showMicReadyFallback();
+        return;
+      }
       recordMicError(err?.name || "permission-error");
       if (err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
         showToast("Bạn chưa cấp quyền Micro cho trình duyệt.");
@@ -1230,7 +1247,7 @@
     }
   }
 
-  function createRecognition(sessionId) {
+  function createRecognition(sessionId, isAutoStart = false) {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return null;
 
@@ -1241,9 +1258,12 @@
     rec.maxAlternatives = 1;
 
     let finalText = "";
+    let hasStarted = false;
 
     rec.onstart = () => {
       if (sessionId !== state.micSessionId) return;
+      hasStarted = true;
+      state.micUsedInPage = true;
       if (state.micStartAckTimer) {
         clearTimeout(state.micStartAckTimer);
         state.micStartAckTimer = null;
@@ -1307,6 +1327,11 @@
       setMicUIState("idle");
 
       if (code === "aborted") return;
+
+      if (isAutoStart && !hasStarted && (code === "not-allowed" || code === "service-not-allowed")) {
+        showMicReadyFallback();
+        return;
+      }
 
       recordMicError(code);
       if (code === "not-allowed" || code === "service-not-allowed") {
@@ -1376,12 +1401,16 @@
     }
   }
 
-  function toggleDictation() {
+  function toggleDictation(options = {}) {
+    const isAutoStart = Boolean(options && options.autoStart);
+
     // 300ms anti-double-tap debounce + brief cooldown after hardware mic teardown
     const now = Date.now();
-    if (now - state.micLastTapAt < MIC_DEBOUNCE_MS) return;
-    if (state.micState === "idle" && now < state.micCooldownUntil) return;
-    state.micLastTapAt = now;
+    if (!isAutoStart) {
+      if (now - state.micLastTapAt < MIC_DEBOUNCE_MS) return;
+      if (state.micState === "idle" && now < state.micCooldownUntil) return;
+      state.micLastTapAt = now;
+    }
 
     if (state.micState === "processing") return;
 
@@ -1405,8 +1434,8 @@
     }
 
     // iOS Chrome workaround: mic works cleanly on the 1st turn of a fresh page load.
-    // On any subsequent mic tap, refresh the page to reset the browser Audio Session and clear the input box.
-    if (state.micUsedInPage) {
+    // On any subsequent mic tap, refresh the page to reset the Audio Session, clear input, and auto-start mic!
+    if (!isAutoStart && state.micUsedInPage) {
       abortAllMic(true);
       el.sourceInput.value = "";
       try {
@@ -1416,8 +1445,10 @@
       return;
     }
 
-    // Mark that this page load has now used the microphone once
-    state.micUsedInPage = true;
+    // Mark used on manual start (on auto-start, mark true only once recording actually starts so blocked iOS gesture won't loop!)
+    if (!isAutoStart) {
+      state.micUsedInPage = true;
+    }
 
     // Fresh start: clear previous text for a clean new turn
     const sessionId = ++state.micSessionId;
@@ -1443,7 +1474,7 @@
     // Branch A: Pure Zero-Lag MediaRecorder AI Audio (invoked synchronously inside click gesture!)
     if (state.micMode === "ai" && canUseAiAudio()) {
       setMicUIState("listening", "Đang mở Micro AI...", { showTimer: true, showActions: true });
-      startAiAudioRecording(sessionId);
+      startAiAudioRecording(sessionId, isAutoStart);
       return;
     }
 
@@ -1457,7 +1488,7 @@
 
     const launchDirectSpeech = () => {
       if (sessionId !== state.micSessionId) return;
-      const freshRec = createRecognition(sessionId);
+      const freshRec = createRecognition(sessionId, isAutoStart);
       if (!freshRec) {
         setMicUIState("idle");
         return;
@@ -1465,11 +1496,14 @@
       state.recognition = freshRec;
       armMicWatchdog(sessionId);
 
-      // Start-Ack Watchdog: if iOS Web Speech engine silently deadlocks on 3rd+ tap (never fires onstart),
-      // auto-reset within 3.5s and seamlessly switch to AI Audio mode if Gemini AI is available!
+      // Start-Ack Watchdog: if browser blocks auto-start or iOS Web Speech silently deadlocks
       state.micStartAckTimer = setTimeout(() => {
         if (sessionId !== state.micSessionId) return;
         abortAllMic(true);
+        if (isAutoStart) {
+          showMicReadyFallback();
+          return;
+        }
         recordMicError("start-ack-timeout");
         if (canUseAiAudio()) {
           state.micMode = "ai";
@@ -1481,7 +1515,7 @@
           if (el.iosMicTip) el.iosMicTip.classList.remove("hidden");
           showToast("Trình duyệt bị kẹt Web Speech — đã tự đặt lại. Bấm Micro thử lại hoặc dùng Micro bàn phím!");
         }
-      }, 3500);
+      }, isAutoStart ? 2000 : 3500);
 
       try {
         freshRec.start();
@@ -1489,13 +1523,17 @@
         clearMicTimers();
         detachAndClearRecognition();
         setMicUIState("idle");
+        if (isAutoStart) {
+          showMicReadyFallback();
+          return;
+        }
         recordMicError(err?.name || "start-error");
         showToast("Micro chưa kịp khởi động, hãy chạm lại sau 1 giây nhé.");
       }
     };
 
     setMicUIState("listening", null, { showActions: true });
-    if (wasKeyboardOpen) {
+    if (wasKeyboardOpen && !isAutoStart) {
       state.micStartDelayTimer = setTimeout(launchDirectSpeech, MIC_BLUR_DELAY_MS);
     } else {
       launchDirectSpeech();
@@ -1764,7 +1802,7 @@
       }
     });
 
-    el.micBtn.addEventListener("click", toggleDictation);
+    el.micBtn.addEventListener("click", () => toggleDictation());
     el.openAiFromHintBtn.addEventListener("click", openSettings);
 
     document.querySelectorAll(".tone-tab").forEach((tab) => {
@@ -1928,16 +1966,16 @@
       }
     } catch (_) {}
 
-    if (reloadedForMic) {
-      el.sourceInput.value = "";
-      el.micBtn.classList.add("mic-ready-pulse");
-      setTimeout(() => el.micBtn.classList.remove("mic-ready-pulse"), 2800);
-      showToast("Đã làm mới trang & xóa ô nhập — chạm Micro để nói ngay!");
-    }
-
     updateCharCount();
     bindEvents();
     checkServerHealth().then(() => initDefaultMicMode());
+
+    if (reloadedForMic) {
+      el.sourceInput.value = "";
+      updateCharCount();
+      // Immediately attempt to auto-start mic after page reload so Turn 2 is a 1-click flow!
+      setTimeout(() => toggleDictation({ autoStart: true }), 80);
+    }
   }
 
   init();
