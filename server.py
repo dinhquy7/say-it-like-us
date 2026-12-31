@@ -133,7 +133,7 @@ def call_gemini_rewrite(
     audio_base64: str = "",
     audio_mime_type: str = "",
 ) -> dict:
-    chosen_model = model if (model in ALLOWED_MODELS or model.startswith("gemini-")) else "gemini-helium"
+    chosen_model = model if (model in ALLOWED_MODELS or model.startswith("gemini-")) else "gemini-3.5-flash-lite"
     is_audio = bool(audio_base64 and audio_mime_type)
 
     schema = json.loads(json.dumps(REWRITE_SCHEMA))
@@ -175,7 +175,7 @@ def call_gemini_rewrite(
         },
         "generation_config": {
             "thinking_level": "minimal" if ("lite" in chosen_model or "3.6-flash" in chosen_model) else "low",
-            "max_output_tokens": 1100,
+            "max_output_tokens": 720,
         },
     }
 
@@ -311,7 +311,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         audio_base64 = str(body.get("audio_base64", "")).strip()
         audio_mime_type = str(body.get("audio_mime_type", "")).strip()
         context = str(body.get("context", "everyday")).strip() or "everyday"
-        model = str(body.get("model", "gemini-helium")).strip() or "gemini-helium"
+        model = str(body.get("model", "gemini-3.5-flash-lite")).strip() or "gemini-3.5-flash-lite"
         api_key = (self.headers.get("X-Gemini-Api-Key") or os.environ.get("GEMINI_API_KEY") or "").strip()
 
         if not text and not audio_base64:
