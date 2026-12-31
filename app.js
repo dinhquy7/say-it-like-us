@@ -8,8 +8,11 @@
   const STORAGE_KEYS = {
     saved: "sayitlikeus_saved_v1",
     settings: "sayitlikeus_settings_v1",
-    micReloadFlag: "sayitlikeus_mic_reloaded_v1"
+    micReloadFlag: "sayitlikeus_mic_reloaded_v1",
+    brandResetFlag: "sayitlikeus_brand_reset_v1"
   };
+
+  const DEFAULT_FAST_MODEL = "gemini-3.5-flash-lite";
 
   const TONE_LABELS = {
     everyday: "Đời sống hàng ngày (Everyday US)",
@@ -50,16 +53,18 @@
     micLang: "en-US",
     settings: {
       mode: "local",
-      model: "gemini-helium",
+      model: DEFAULT_FAST_MODEL,
       transport: "",
       apiKey: "",
-      micMode: ""
+      micMode: "",
+      settingsVersion: 2
     },
     saved: []
   };
 
   // DOM References
   const el = {
+    brandResetBtn: document.getElementById("brandResetBtn"),
     sourceInput: document.getElementById("sourceInput"),
     charCount: document.getElementById("charCount"),
     rewriteBtn: document.getElementById("rewriteBtn"),
@@ -151,6 +156,15 @@
       const settings = JSON.parse(localStorage.getItem(STORAGE_KEYS.settings) || "null");
       if (settings && typeof settings === "object") {
         state.settings = { ...state.settings, ...settings };
+        // One-time upgrade to fastest default model (gemini-3.5-flash-lite)
+        if (!settings.settingsVersion || settings.settingsVersion < 2) {
+          if (!settings.model || settings.model === "gemini-helium") {
+            state.settings.model = DEFAULT_FAST_MODEL;
+            state.settings.transport = "";
+          }
+          state.settings.settingsVersion = 2;
+          localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
+        }
       }
     } catch (_) {}
   }
@@ -386,15 +400,16 @@
   }
 
   function pickBestAvailableModel(available, preferred) {
-    if (!available || !available.length) return preferred || "gemini-helium";
+    if (!available || !available.length) return preferred || DEFAULT_FAST_MODEL;
     if (preferred && available.includes(preferred)) return preferred;
     const priorityPatterns = [
       /^gemini-3\.5-flash-lite$/i,
+      /^gemini-.*flash-lite/i,
       /^gemini-helium$/i,
       /^gemini-4-hydrogen$/i,
-      /^gemini-4-neon$/i,
       /^gemini-3.*flash/i,
       /^gemini-.*flash(?!.*8b)/i,
+      /^gemini-4-neon$/i,
       /^gemini-/i
     ];
     for (const rx of priorityPatterns) {
@@ -478,18 +493,12 @@
     };
 
     const systemInstruction = isAudio
-      ? "You are an American English coach for Vietnamese speakers. Listen carefully to the user's audio recording (which may be accented/broken English, Vietnamese, or mixed Viet-Eng, even with pauses or background noise). " +
-        "1) Write `transcript` accurately capturing what they said. " +
-        "2) Rewrite their intended meaning into authentic, realistic everyday American English across 4 variants (everyday, casual, workplace, texting). " +
-        "3) For `saigon_vi`, translate EACH of the 4 English variants into warm, natural everyday Southern Vietnamese as spoken in Saigon (miền Nam Sài Gòn — natural words like 'hông', 'nha', 'nghen', 'nè', 'xíu', 'tụi nó', 'quá trời', 'giùm', 'á' matching each variant's tone naturally). " +
-        "4) Keep `detected_issue_summary_vi` to 1 short crisp Vietnamese sentence. Return ONLY valid JSON matching the schema."
-      : "You are an American English coach for Vietnamese speakers. Rewrite the user's awkward/broken English or Vietnamese input into authentic, realistic everyday American English across 4 variants (everyday, casual, workplace, texting). " +
-        "For `saigon_vi`, translate EACH of the 4 English variants into warm, natural everyday Southern Vietnamese as spoken in Saigon (miền Nam Sài Gòn — natural words like 'hông', 'nha', 'nghen', 'nè', 'xíu', 'tụi nó', 'quá trời', 'giùm', 'á' where natural, matching each variant's politeness level without sounding cheesy or forced). " +
-        "Keep `detected_issue_summary_vi` to 1 short crisp Vietnamese sentence. Return ONLY valid JSON matching the schema.";
+      ? "American English coach for Vietnamese speakers. Listen to the audio (English, Vietnamese, or mixed). Output concise JSON: `transcript` (spoken words), `variants` (4 natural everyday US English tones: everyday, casual, workplace, texting), `saigon_vi` (4 matching natural Southern Saigon Vietnamese meanings using natural words like hông/nha/nè/xíu/tụi nó/quá trời/giùm/á), `original_score`, `rewritten_score`, `detected_issue_summary_vi` (1 very short sentence)."
+      : "American English coach for Vietnamese speakers. Convert the input (awkward English or Vietnamese) into 4 realistic everyday US English variants (everyday, casual, workplace, texting) + 4 matching Southern Saigon Vietnamese meanings (`saigon_vi`, warm natural Saigon phrasing like hông/nha/nè/xíu/tụi nó/quá trời/giùm/á) + 1 short `detected_issue_summary_vi` + scores. Be concise. JSON only.";
 
     const userPrompt = isAudio
-      ? "Transcribe this voice recording and convert what the speaker meant into natural everyday American English (4 variants) + Saigon Vietnamese meanings."
-      : `Input: ${text}`;
+      ? "Transcribe and rewrite into 4 US English variants + 4 Saigon Vietnamese meanings."
+      : text;
 
     const interactionsInput = isAudio
       ? [
@@ -505,13 +514,13 @@
         ]
       : [{ text: userPrompt }];
 
-    const chosenModel = model || "gemini-helium";
+    const chosenModel = model || DEFAULT_FAST_MODEL;
     function thinkingLevelFor(m) {
       return /lite|3\.6-flash|3-flash/i.test(m) ? "minimal" : "low";
     }
 
     async function tryInteractionsEndpoint(url, transportId, targetModel) {
-      notify(`Đang gọi ${targetModel} (${transportId === "interactions_v1" ? "v1" : "v1beta"})...`);
+      notify(`Đang gọi ${targetModel}...`);
       const reqBody = JSON.stringify({
         model: targetModel,
         system_instruction: systemInstruction,
@@ -524,7 +533,7 @@
         },
         generation_config: {
           thinking_level: thinkingLevelFor(targetModel),
-          max_output_tokens: 1100
+          max_output_tokens: 720
         }
       });
       try {
@@ -581,11 +590,11 @@
     }
 
     async function tryGenerateContent(targetModel) {
-      notify(isAudio ? `Đang nghe & chuyển âm thanh bằng ${targetModel}...` : `Đang gọi nhanh ${targetModel}...`);
+      notify(isAudio ? `Đang nghe & chuyển bằng ${targetModel}...` : `Đang xử lý siêu nhanh (${targetModel})...`);
       const genConfig = {
         responseMimeType: "application/json",
         responseSchema: schema,
-        maxOutputTokens: 1100,
+        maxOutputTokens: 720,
         thinkingConfig: { thinkingLevel: thinkingLevelFor(targetModel) }
       };
 
@@ -1762,21 +1771,76 @@
       });
     }
 
-    if (el.pasteBtn) {
-      el.pasteBtn.addEventListener("click", async () => {
-        try {
-          const text = await navigator.clipboard.readText();
-          if (text && text.trim()) {
-            el.sourceInput.value = text.trim().slice(0, 800);
-            updateCharCount();
-            showToast("Đã dán câu từ clipboard!");
-          } else {
-            showToast("Clipboard đang trống.");
-          }
-        } catch (_) {
-          el.sourceInput.focus();
-          showToast("Hãy nhấn giữ vào ô nhập và chọn Dán (Paste).");
+    if (el.brandResetBtn) {
+      el.brandResetBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        abortAllMic(true);
+        if ("speechSynthesis" in window) {
+          try {
+            window.speechSynthesis.cancel();
+          } catch (_) {}
         }
+        el.sourceInput.value = "";
+        try {
+          sessionStorage.removeItem(STORAGE_KEYS.micReloadFlag);
+          sessionStorage.setItem(STORAGE_KEYS.brandResetFlag, "1");
+        } catch (_) {}
+        window.location.reload();
+      });
+    }
+
+    if (el.pasteBtn) {
+      el.pasteBtn.addEventListener("click", () => {
+        // Call clipboard.readText() synchronously as the very first statement inside the user click gesture
+        const applyPastedText = (rawText) => {
+          const clean = String(rawText || "").trim();
+          if (!clean) {
+            showToast("Clipboard đang trống.");
+            return false;
+          }
+          el.sourceInput.value = clean.slice(0, 800);
+          updateCharCount();
+          nudgeRewriteButton();
+          showToast("Đã dán câu vào ô nhập!");
+          return true;
+        };
+
+        if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+          navigator.clipboard
+            .readText()
+            .then((text) => {
+              applyPastedText(text);
+            })
+            .catch(() => {
+              // Silent fallback via execCommand('paste') on focused textarea
+              el.sourceInput.focus();
+              let pasted = false;
+              try {
+                const before = el.sourceInput.value;
+                pasted = document.execCommand("paste");
+                if (pasted && el.sourceInput.value !== before) {
+                  updateCharCount();
+                  nudgeRewriteButton();
+                  showToast("Đã dán câu vào ô nhập!");
+                  return;
+                }
+              } catch (_) {}
+              showToast("Trình duyệt đang khóa quyền clipboard — hãy nhấn giữ vào ô nhập và chọn Dán.");
+            });
+          return;
+        }
+
+        // Legacy fallback when Clipboard API is absent
+        el.sourceInput.focus();
+        try {
+          if (document.execCommand("paste")) {
+            updateCharCount();
+            nudgeRewriteButton();
+            showToast("Đã dán câu vào ô nhập!");
+            return;
+          }
+        } catch (_) {}
+        showToast("Hãy nhấn giữ vào ô nhập và chọn Dán.");
       });
     }
 
@@ -1952,6 +2016,16 @@
     });
   }
 
+  function registerServiceWorker() {
+    if (!("serviceWorker" in navigator)) return;
+    const isSecure =
+      window.location.protocol === "https:" ||
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1";
+    if (!isSecure) return;
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  }
+
   function init() {
     loadStorage();
     el.savedCountBadge.textContent = String(state.saved.length);
@@ -1959,20 +2033,27 @@
     initDefaultMicMode();
 
     let reloadedForMic = false;
+    let reloadedByBrand = false;
     try {
       reloadedForMic = sessionStorage.getItem(STORAGE_KEYS.micReloadFlag) === "1";
-      if (reloadedForMic) {
-        sessionStorage.removeItem(STORAGE_KEYS.micReloadFlag);
-      }
+      if (reloadedForMic) sessionStorage.removeItem(STORAGE_KEYS.micReloadFlag);
+      reloadedByBrand = sessionStorage.getItem(STORAGE_KEYS.brandResetFlag) === "1";
+      if (reloadedByBrand) sessionStorage.removeItem(STORAGE_KEYS.brandResetFlag);
     } catch (_) {}
+
+    if (reloadedByBrand || reloadedForMic) {
+      el.sourceInput.value = "";
+      window.scrollTo(0, 0);
+    }
 
     updateCharCount();
     bindEvents();
+    registerServiceWorker();
     checkServerHealth().then(() => initDefaultMicMode());
 
-    if (reloadedForMic) {
-      el.sourceInput.value = "";
-      updateCharCount();
+    if (reloadedByBrand) {
+      showToast("Đã làm mới — sẵn sàng nhập câu mới!");
+    } else if (reloadedForMic) {
       // Immediately attempt to auto-start mic after page reload so Turn 2 is a 1-click flow!
       setTimeout(() => toggleDictation({ autoStart: true }), 80);
     }
