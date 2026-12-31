@@ -54,17 +54,21 @@
 
 html {
   scroll-behavior: smooth;
+  overscroll-behavior-y: none;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
   margin: 0;
-  min-height: 100vh;
+  min-height: 100dvh;
   background-color: var(--bg);
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 15px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
 }
 
 .page-bg {
@@ -103,6 +107,9 @@ select {
 
 button {
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 button:focus-visible,
@@ -755,8 +762,14 @@ a:focus-visible {
   color: var(--ink-secondary);
 }
 
+.editor-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .paste-chip {
-  display: none;
+  display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 4px 10px;
@@ -766,19 +779,22 @@ a:focus-visible {
   color: var(--accent);
   font-size: 12px;
   font-weight: 600;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+}
+
+.paste-chip:hover {
+  border-color: var(--accent);
+  background: var(--surface-tint);
 }
 
 .paste-chip:active {
   background: var(--surface-tint);
+  transform: scale(0.96);
 }
 
 @media (hover: none) and (pointer: coarse) {
   .shortcut-hint {
     display: none;
-  }
-
-  .paste-chip {
-    display: inline-flex;
   }
 }
 
@@ -1938,9 +1954,9 @@ a:focus-visible {
   }
 
   .source-textarea {
-    min-height: 110px;
+    min-height: 108px;
     padding: 12px 13px 8px;
-    font-size: 15.5px;
+    font-size: 16px;
     resize: none;
   }
 
@@ -2002,6 +2018,20 @@ a:focus-visible {
   .empty-state,
   .loading-state {
     min-height: 240px;
+  }
+}
+
+@media (display-mode: standalone) {
+  .topbar {
+    padding-top: max(env(safe-area-inset-top, 0px), 6px);
+  }
+
+  .hero-kicker {
+    display: none;
+  }
+
+  .hero {
+    margin-bottom: 10px;
   }
 }
 
