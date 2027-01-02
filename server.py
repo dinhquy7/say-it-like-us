@@ -141,9 +141,13 @@ def call_gemini_rewrite(
         schema["properties"]["transcript"] = {"type": "string"}
         schema["required"] = ["transcript"] + list(schema["required"])
         user_prompt = (
-            "Listen to this audio clip (accented English, Vietnamese, or mixed). "
-            "Transcribe what the speaker said in `transcript`, then rewrite their intended meaning into "
-            "natural everyday American English across all 4 variants and Saigon Vietnamese meanings."
+            "Listen carefully to this audio clip. Automatically detect the language the speaker is using: "
+            "English (including accented/broken English), Vietnamese, or mixed Vietnamese-English. "
+            "Transcribe the spoken words accurately in the exact language(s) spoken into `transcript` "
+            "(ignore brief hesitation fillers like 'uh', 'um', 'ờ', 'à' when rewriting). "
+            "If the audio is silent or has no intelligible speech, set `transcript` to an empty string \"\". "
+            "Otherwise, convert the speaker's intended meaning into 4 natural everyday American English variants "
+            "(everyday, casual, workplace, texting) and 4 matching Southern Saigon Vietnamese meanings (`saigon_vi`)."
         )
         interactions_input = [
             {"type": "text", "text": user_prompt},
