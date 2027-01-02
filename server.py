@@ -29,9 +29,6 @@ ALLOWED_MODELS = {"gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-3
 REWRITE_SCHEMA = {
     "type": "object",
     "properties": {
-        "original_score": {"type": "integer"},
-        "rewritten_score": {"type": "integer"},
-        "detected_issue_summary_vi": {"type": "string"},
         "variants": {
             "type": "object",
             "properties": {
@@ -54,9 +51,6 @@ REWRITE_SCHEMA = {
         },
     },
     "required": [
-        "original_score",
-        "rewritten_score",
-        "detected_issue_summary_vi",
         "variants",
         "saigon_vi",
     ],
@@ -68,8 +62,7 @@ Rules:
 1. Preserve the user's exact intended meaning across all 4 variants (everyday, casual, workplace, texting).
 2. Sound like a real person living in the US today — natural contractions and everyday idioms.
 3. For `saigon_vi`, translate EACH of the 4 English variants into warm, natural everyday Southern Vietnamese as spoken in Saigon (miền Nam Sài Gòn — natural phrasing like 'hông', 'nha', 'nghen', 'nè', 'xíu', 'tụi nó', 'quá trời', 'giùm', 'á' matching each variant's tone naturally).
-4. Keep `detected_issue_summary_vi` to 1 short crisp Vietnamese sentence.
-5. Return ONLY valid JSON matching the requested schema."""
+4. Return ONLY valid JSON matching the requested schema."""
 
 
 def extract_output_text(interaction: dict) -> str:
