@@ -1,5 +1,5 @@
 /* SayItLikeUS — Minimal PWA Service Worker (Network-first for fresh updates) */
-const CACHE_NAME = "sayitlikeus-pwa-v1";
+const CACHE_NAME = "sayitlikeus-pwa-v2";
 const CORE_ASSETS = [
   "./",
   "./index.html",
