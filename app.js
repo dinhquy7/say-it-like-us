@@ -76,6 +76,7 @@
     iosMicTip: document.getElementById("iosMicTip"),
     dismissIosTipBtn: document.getElementById("dismissIosTipBtn"),
 
+    outputPanel: document.getElementById("outputPanel"),
     emptyState: document.getElementById("emptyState"),
     loadingState: document.getElementById("loadingState"),
     loadingSub: document.getElementById("loadingSub"),
@@ -85,10 +86,6 @@
     fallbackLocalBtn: document.getElementById("fallbackLocalBtn"),
     resultView: document.getElementById("resultView"),
 
-    scoreBefore: document.getElementById("scoreBefore"),
-    scoreAfter: document.getElementById("scoreAfter"),
-    scoreBarFill: document.getElementById("scoreBarFill"),
-    issueSummary: document.getElementById("issueSummary"),
     activeToneBadge: document.getElementById("activeToneBadge"),
     engineTag: document.getElementById("engineTag"),
     rewrittenSentence: document.getElementById("rewrittenSentence"),
@@ -274,8 +271,15 @@
     el.saveBtnLabel.textContent = saved ? "Đã lưu" : "Lưu sổ tay";
   }
 
+  function setOutputPanelEmpty(isEmpty) {
+    if (el.outputPanel) {
+      el.outputPanel.classList.toggle("is-empty", Boolean(isEmpty));
+    }
+  }
+
   function renderResult(result) {
     state.currentResult = result;
+    setOutputPanelEmpty(false);
     el.emptyState.classList.add("hidden");
     el.loadingState.classList.add("hidden");
     el.resultView.classList.remove("hidden");
@@ -283,11 +287,6 @@
     syncToneTabs();
     const activeText = getActiveRewrittenText();
     const saigonText = getActiveSaigonText();
-
-    el.scoreBefore.textContent = String(result.original_score ?? 45);
-    el.scoreAfter.textContent = String(result.rewritten_score ?? 96);
-    el.scoreBarFill.style.width = `${Math.min(100, Math.max(10, result.rewritten_score ?? 96))}%`;
-    el.issueSummary.textContent = result.detected_issue_summary_vi || "";
 
     el.activeToneBadge.textContent = TONE_LABELS[state.activeTone] || TONE_LABELS.everyday;
     el.engineTag.textContent =
@@ -412,9 +411,6 @@
     const isAudio = Boolean(audioPayload && audioPayload.data && audioPayload.mimeType);
 
     const schemaProps = {
-      original_score: { type: "integer" },
-      rewritten_score: { type: "integer" },
-      detected_issue_summary_vi: { type: "string" },
       variants: {
         type: "object",
         properties: {
@@ -436,7 +432,7 @@
         required: ["everyday", "casual", "workplace", "texting"]
       }
     };
-    const requiredFields = ["original_score", "rewritten_score", "detected_issue_summary_vi", "variants", "saigon_vi"];
+    const requiredFields = ["variants", "saigon_vi"];
     if (isAudio) {
       schemaProps.transcript = {
         type: "string",
@@ -452,8 +448,8 @@
     };
 
     const systemInstruction = isAudio
-      ? "American English coach for Vietnamese speakers. Listen to the audio and AUTOMATICALLY detect whether the speaker is speaking English (including accented/broken English), Vietnamese, or mixed Vietnamese-English. Output concise JSON: `transcript` (accurate transcription in the exact spoken language(s); return empty string \"\" if silent/no speech; ignore brief hesitation fillers like uh/um/ờ/à when rewriting), `variants` (4 natural everyday US English tones: everyday, casual, workplace, texting), `saigon_vi` (4 matching natural Southern Saigon Vietnamese meanings using warm Saigon phrasing like hông/nha/nè/xíu/tụi nó/quá trời/giùm/á), `original_score`, `rewritten_score`, `detected_issue_summary_vi` (1 very short sentence)."
-      : "American English coach for Vietnamese speakers. Convert the input (awkward English or Vietnamese) into 4 realistic everyday US English variants (everyday, casual, workplace, texting) + 4 matching Southern Saigon Vietnamese meanings (`saigon_vi`, warm natural Saigon phrasing like hông/nha/nè/xíu/tụi nó/quá trời/giùm/á) + 1 short `detected_issue_summary_vi` + scores. Be concise. JSON only.";
+      ? "American English coach for Vietnamese speakers. Listen to the audio and AUTOMATICALLY detect whether the speaker is speaking English (including accented/broken English), Vietnamese, or mixed Vietnamese-English. Output concise JSON only: `transcript` (accurate transcription in the exact spoken language(s); return empty string \"\" if silent/no speech; ignore brief hesitation fillers like uh/um/ờ/à when rewriting), `variants` (4 natural everyday US English tones: everyday, casual, workplace, texting), `saigon_vi` (4 matching natural Southern Saigon Vietnamese meanings using warm Saigon phrasing like hông/nha/nè/xíu/tụi nó/quá trời/giùm/á)."
+      : "American English coach for Vietnamese speakers. Convert the input (awkward English or Vietnamese) into 4 realistic everyday US English variants (everyday, casual, workplace, texting) + 4 matching Southern Saigon Vietnamese meanings (`saigon_vi`, warm natural Saigon phrasing like hông/nha/nè/xíu/tụi nó/quá trời/giùm/á). Concise JSON only.";
 
     const userPrompt = isAudio
       ? "Auto-detect English or Vietnamese (or mixed) from the audio, transcribe accurately, and rewrite into 4 US English variants + 4 Saigon Vietnamese meanings."
@@ -492,7 +488,7 @@
         },
         generation_config: {
           thinking_level: thinkingLevelFor(targetModel),
-          max_output_tokens: 720
+          max_output_tokens: 560
         }
       });
       try {
@@ -553,7 +549,7 @@
       const genConfig = {
         responseMimeType: "application/json",
         responseSchema: schema,
-        maxOutputTokens: 720,
+        maxOutputTokens: 560,
         thinkingConfig: { thinkingLevel: thinkingLevelFor(targetModel) }
       };
 
@@ -680,6 +676,7 @@
     if (!useGemini) {
       state.isLoading = true;
       el.rewriteBtn.disabled = true;
+      setOutputPanelEmpty(false);
       el.emptyState.classList.add("hidden");
       el.resultView.classList.add("hidden");
       el.loadingState.classList.remove("hidden");
@@ -695,6 +692,7 @@
     }
 
     if (!state.settings.apiKey && !state.hasEnvApiKey) {
+      setOutputPanelEmpty(false);
       el.errorText.textContent = "Chưa có Gemini API Key. Hãy nhập key trong Cài đặt hoặc dùng Free Engine.";
       el.errorBanner.classList.remove("hidden");
       return;
@@ -702,6 +700,7 @@
 
     state.isLoading = true;
     el.rewriteBtn.disabled = true;
+    setOutputPanelEmpty(false);
     el.emptyState.classList.add("hidden");
     el.resultView.classList.add("hidden");
     el.loadingState.classList.remove("hidden");
@@ -749,25 +748,51 @@
   }
 
   // --- American Pronunciation (Web Speech API) ---
-  function speakAmerican(text, rate = 1.0) {
+  let speakDelayTimer = null;
+
+  function setSpeakingButtonState(activeBtn) {
+    if (el.speakNormalBtn) el.speakNormalBtn.classList.toggle("is-speaking", activeBtn === el.speakNormalBtn);
+    if (el.speakSlowBtn) el.speakSlowBtn.classList.toggle("is-speaking", activeBtn === el.speakSlowBtn);
+  }
+
+  function speakAmerican(text, rate = 1.0, triggerBtn = null) {
     if (!text) return;
     if (!("speechSynthesis" in window)) {
       showToast("Trình duyệt không hỗ trợ đọc giọng nói.");
       return;
     }
+    clearTimeout(speakDelayTimer);
+    const wasSpeaking = window.speechSynthesis.speaking || window.speechSynthesis.pending;
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = "en-US";
-    utter.rate = rate;
+    setSpeakingButtonState(null);
 
-    const voices = window.speechSynthesis.getVoices();
-    const preferred =
-      voices.find((v) => v.lang === "en-US" && /Google US English|Aria|Jenny|Samantha|Natural/i.test(v.name)) ||
-      voices.find((v) => v.lang === "en-US") ||
-      voices.find((v) => v.lang.startsWith("en"));
-    if (preferred) utter.voice = preferred;
+    const launchSpeech = () => {
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "en-US";
+      // Clamp cleanly so 0.5x is distinctly slow & clear on both iOS AVSpeechSynthesizer and Chrome
+      utter.rate = Math.max(0.45, Math.min(1.2, Number(rate) || 1.0));
+      utter.pitch = 1.0;
 
-    window.speechSynthesis.speak(utter);
+      const voices = window.speechSynthesis.getVoices();
+      const preferred =
+        voices.find((v) => v.lang === "en-US" && /Google US English|Aria|Jenny|Samantha|Natural/i.test(v.name)) ||
+        voices.find((v) => v.lang === "en-US") ||
+        voices.find((v) => v.lang.startsWith("en"));
+      if (preferred) utter.voice = preferred;
+
+      utter.onstart = () => setSpeakingButtonState(triggerBtn);
+      utter.onend = () => setSpeakingButtonState(null);
+      utter.onerror = () => setSpeakingButtonState(null);
+
+      window.speechSynthesis.speak(utter);
+    };
+
+    // Brief flush when interrupting active speech prevents iOS Safari/Chrome from ignoring the new rate
+    if (wasSpeaking) {
+      speakDelayTimer = setTimeout(launchSpeech, 45);
+    } else {
+      launchSpeech();
+    }
   }
 
   // --- Unified AI Voice Engine (Auto-detects English / Vietnamese / Mixed) ---
@@ -1030,6 +1055,7 @@
 
     state.isLoading = true;
     el.rewriteBtn.disabled = true;
+    setOutputPanelEmpty(false);
     el.errorBanner.classList.add("hidden");
     el.emptyState.classList.add("hidden");
     el.resultView.classList.add("hidden");
@@ -1075,8 +1101,12 @@
       const transcript = (data.transcript || "").trim();
       if (!transcript) {
         el.loadingState.classList.add("hidden");
-        if (state.currentResult) el.resultView.classList.remove("hidden");
-        else el.emptyState.classList.remove("hidden");
+        if (state.currentResult) {
+          el.resultView.classList.remove("hidden");
+        } else {
+          el.emptyState.classList.remove("hidden");
+          setOutputPanelEmpty(true);
+        }
         showToast("Chưa nghe rõ giọng nói — bạn nói gần micro hơn một chút nhé!");
         return;
       }
@@ -1646,8 +1676,12 @@
       });
     });
 
-    el.speakNormalBtn.addEventListener("click", () => speakAmerican(getActiveRewrittenText(), 1.0));
-    el.speakSlowBtn.addEventListener("click", () => speakAmerican(getActiveRewrittenText(), 0.75));
+    el.speakNormalBtn.addEventListener("click", () =>
+      speakAmerican(getActiveRewrittenText(), 1.0, el.speakNormalBtn)
+    );
+    el.speakSlowBtn.addEventListener("click", () =>
+      speakAmerican(getActiveRewrittenText(), 0.5, el.speakSlowBtn)
+    );
     el.copyBtn.addEventListener("click", copyActiveSentence);
     el.saveBtn.addEventListener("click", toggleSaveCurrent);
 
