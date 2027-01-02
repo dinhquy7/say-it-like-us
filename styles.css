@@ -993,69 +993,35 @@ a:focus-visible {
    ========================================================= */
 
 .output-panel {
-  min-height: 390px;
+  min-height: 290px;
 }
 
 .empty-state {
-  min-height: 345px;
+  min-height: 250px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 18px 16px;
+  gap: 12px;
+  padding: 24px 16px;
 }
 
-.empty-illustration {
-  width: 100%;
-  max-width: 420px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 22px;
-}
-
-.bubble {
-  width: 100%;
-  padding: 13px 16px;
+.empty-minimal-icon {
+  width: 46px;
+  height: 46px;
   border-radius: 14px;
-  font-size: 14.5px;
-  font-weight: 500;
-}
-
-.bubble-bad {
-  background: var(--coral-bg);
-  border: 1px solid var(--coral-border);
-  color: var(--coral);
-}
-
-.bubble-arrow {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
+  background: var(--surface-tint);
+  border: 1px solid #DBEAFE;
   color: var(--accent);
-  font-weight: 700;
-  font-size: 15px;
   display: grid;
   place-items: center;
 }
 
-.bubble-good {
-  background: var(--emerald-bg);
-  border: 1px solid var(--emerald-border);
-  color: var(--emerald);
-  font-family: var(--font-serif);
-  font-size: 17px;
-  font-weight: 600;
-}
-
-.empty-title {
-  margin: 0 0 6px;
-  font-family: var(--font-serif);
-  font-size: 21px;
+.action-chip.is-speaking {
+  background: var(--surface-tint);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .empty-desc {
@@ -1853,13 +1819,16 @@ a:focus-visible {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .output-panel {
-    min-height: 360px;
+  .output-panel.is-empty {
+    display: none;
   }
 
-  .empty-state,
+  .output-panel {
+    min-height: 220px;
+  }
+
   .loading-state {
-    min-height: 320px;
+    min-height: 200px;
   }
 }
 
@@ -2020,9 +1989,8 @@ a:focus-visible {
   }
 
   .output-panel,
-  .empty-state,
   .loading-state {
-    min-height: 240px;
+    min-height: 190px;
   }
 }
 
