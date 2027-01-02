@@ -29,34 +29,30 @@
     activeAbortController: null,
     hasLocalServer: false,
     hasEnvApiKey: false,
-    recognition: null,
     mediaRecorder: null,
     mediaStream: null,
     audioChunks: [],
+    micAudioCtx: null,
+    micAnalyser: null,
+    micSilenceInterval: null,
     micTimerInterval: null,
     micStartedAt: 0,
+    micLastVoiceAt: 0,
+    micHasDetectedVoice: false,
     micCancelFlag: false,
     micCooldownUntil: 0,
     micState: "idle", // "idle" | "listening" | "processing"
     micUsedInPage: false,
     micSessionId: 0,
     micLastTapAt: 0,
-    micWatchdogTimer: null,
     micStartAckTimer: null,
     micStopFallbackTimer: null,
-    micStartDelayTimer: null,
-    micProcessingTimer: null,
     micConsecutiveErrors: 0,
-    micCapturedTranscript: "",
-    micBaseText: "",
-    micMode: "en", // "ai" | "en" | "vi"
-    micLang: "en-US",
     settings: {
       mode: "local",
       model: DEFAULT_FAST_MODEL,
       transport: "",
       apiKey: "",
-      micMode: "",
       settingsVersion: 2
     },
     saved: []
@@ -71,7 +67,6 @@
     randomBtn: document.getElementById("randomBtn"),
     clearBtn: document.getElementById("clearBtn"),
     pasteBtn: document.getElementById("pasteBtn"),
-    micLangBtn: document.getElementById("micLangBtn"),
     micBtn: document.getElementById("micBtn"),
     micStatusBar: document.getElementById("micStatusBar"),
     micStatusText: document.getElementById("micStatusText"),
@@ -215,41 +210,6 @@
     return hasGemini && hasRecorder;
   }
 
-  function syncMicModeUI() {
-    if (state.micMode === "ai" && !canUseAiAudio()) {
-      state.micMode = "en";
-    }
-    state.micLang = state.micMode === "vi" ? "vi-VN" : "en-US";
-    el.micLangBtn.classList.remove("vi-mode", "ai-mode");
-    if (state.micMode === "ai") {
-      el.micLangBtn.textContent = "AI";
-      el.micLangBtn.classList.add("ai-mode");
-      el.micLangBtn.setAttribute("aria-label", "Chế độ micro hiện tại: Thu âm AI (Anh, Việt, pha trộn)");
-      el.micLangBtn.title = "Thu âm AI (khử ồn, nói ngập ngừng không bị ngắt, hiểu cả Anh–Việt). Bấm để đổi.";
-    } else if (state.micMode === "vi") {
-      el.micLangBtn.textContent = "VI";
-      el.micLangBtn.classList.add("vi-mode");
-      el.micLangBtn.setAttribute("aria-label", "Chế độ micro hiện tại: Nói trực tiếp Tiếng Việt");
-      el.micLangBtn.title = "Nói trực tiếp Tiếng Việt (mỗi lần bấm Mic là một lượt nói mới). Bấm để đổi.";
-    } else {
-      el.micLangBtn.textContent = "EN";
-      el.micLangBtn.setAttribute("aria-label", "Chế độ micro hiện tại: Nói trực tiếp Tiếng Anh");
-      el.micLangBtn.title = "Nói trực tiếp Tiếng Anh (mỗi lần bấm Mic là một lượt nói mới). Bấm để đổi.";
-    }
-  }
-
-  function initDefaultMicMode() {
-    const savedMode = state.settings.micMode;
-    if (savedMode === "ai" && canUseAiAudio()) {
-      state.micMode = "ai";
-    } else if (savedMode === "en" || savedMode === "vi") {
-      state.micMode = savedMode;
-    } else {
-      state.micMode = canUseAiAudio() ? "ai" : "en";
-    }
-    syncMicModeUI();
-  }
-
   function updateEnginePill() {
     const isMobile = window.matchMedia && window.matchMedia("(max-width: 600px)").matches;
     if (state.settings.mode === "gemini") {
@@ -261,7 +221,6 @@
       el.engineDot.classList.remove("gemini");
       el.engineLabel.textContent = isMobile ? "Free Engine" : "Free Smart Engine";
     }
-    syncMicModeUI();
   }
 
   function autoResizeTextarea() {
@@ -493,11 +452,11 @@
     };
 
     const systemInstruction = isAudio
-      ? "American English coach for Vietnamese speakers. Listen to the audio (English, Vietnamese, or mixed). Output concise JSON: `transcript` (spoken words), `variants` (4 natural everyday US English tones: everyday, casual, workplace, texting), `saigon_vi` (4 matching natural Southern Saigon Vietnamese meanings using natural words like hông/nha/nè/xíu/tụi nó/quá trời/giùm/á), `original_score`, `rewritten_score`, `detected_issue_summary_vi` (1 very short sentence)."
+      ? "American English coach for Vietnamese speakers. Listen to the audio and AUTOMATICALLY detect whether the speaker is speaking English (including accented/broken English), Vietnamese, or mixed Vietnamese-English. Output concise JSON: `transcript` (accurate transcription in the exact spoken language(s); return empty string \"\" if silent/no speech; ignore brief hesitation fillers like uh/um/ờ/à when rewriting), `variants` (4 natural everyday US English tones: everyday, casual, workplace, texting), `saigon_vi` (4 matching natural Southern Saigon Vietnamese meanings using warm Saigon phrasing like hông/nha/nè/xíu/tụi nó/quá trời/giùm/á), `original_score`, `rewritten_score`, `detected_issue_summary_vi` (1 very short sentence)."
       : "American English coach for Vietnamese speakers. Convert the input (awkward English or Vietnamese) into 4 realistic everyday US English variants (everyday, casual, workplace, texting) + 4 matching Southern Saigon Vietnamese meanings (`saigon_vi`, warm natural Saigon phrasing like hông/nha/nè/xíu/tụi nó/quá trời/giùm/á) + 1 short `detected_issue_summary_vi` + scores. Be concise. JSON only.";
 
     const userPrompt = isAudio
-      ? "Transcribe and rewrite into 4 US English variants + 4 Saigon Vietnamese meanings."
+      ? "Auto-detect English or Vietnamese (or mixed) from the audio, transcribe accurately, and rewrite into 4 US English variants + 4 Saigon Vietnamese meanings."
       : text;
 
     const interactionsInput = isAudio
@@ -811,19 +770,39 @@
     window.speechSynthesis.speak(utter);
   }
 
-  // --- Dual-Mode Voice Engine ---
-  // Mode 1: AI Audio Recording (MediaRecorder + Noise Suppression + Live Meter + Gemini Audio)
-  // Mode 2: Direct Speech (iOS-hardened Fresh SpeechRecognition + Multi-sentence Stitching + Edit before Send)
+  // --- Unified AI Voice Engine (Auto-detects English / Vietnamese / Mixed) ---
+  // Extended 2-minute duration + prolonged-hesitation patience (10s silence / 18s initial wait on Desktop/Android;
+  // bare-metal zero-lag MediaRecorder on iOS so hesitations never cut off the speaker).
   const MIC_DEBOUNCE_MS = 300;
-  const MIC_WATCHDOG_MS = 12000;
-  const MIC_AI_MAX_SEC = 60;
-  const MIC_BLUR_DELAY_MS = 100;
-  const MIC_PROCESSING_LOCK_MS = 450;
+  const MIC_AI_MAX_SEC = 120;           // Up to 2 minutes per recording turn
+  const MIC_INITIAL_SILENCE_MS = 18000; // Wait 18s if user hasn't started speaking yet
+  const MIC_PAUSE_STOP_MS = 10000;      // Only auto-stop after 10s of continuous silence/hesitation
+
+  function isIOSDevice() {
+    if (typeof navigator === "undefined") return false;
+    const ua = navigator.userAgent || "";
+    return /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  }
 
   function formatTimerSec(sec) {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
     return `${m}:${String(s).padStart(2, "0")}`;
+  }
+
+  function nudgeRewriteButton() {
+    el.rewriteBtn.classList.remove("pulse-ready");
+    void el.rewriteBtn.offsetWidth;
+    el.rewriteBtn.classList.add("pulse-ready");
+    setTimeout(() => el.rewriteBtn.classList.remove("pulse-ready"), 1700);
+  }
+
+  function recordMicError(errorCode) {
+    if (errorCode === "aborted") return;
+    state.micConsecutiveErrors += 1;
+    if (state.micConsecutiveErrors >= 2 && el.iosMicTip) {
+      el.iosMicTip.classList.remove("hidden");
+    }
   }
 
   function setMicUIState(nextState, customStatusText, options = {}) {
@@ -842,34 +821,114 @@
     if (nextState === "listening") {
       el.micBtn.disabled = false;
       el.micBtn.classList.add("recording");
-      el.micBtn.setAttribute("aria-label", "Đang thu âm — chạm để dừng");
-      el.micStatusText.textContent =
-        customStatusText ||
-        (state.micMode === "ai"
-          ? "Thu âm AI"
-          : state.micMode === "vi"
-            ? "Đang nghe tiếng Việt..."
-            : "Đang nghe tiếng Anh...");
+      el.micBtn.setAttribute("aria-label", "Đang thu âm AI — chạm để dừng");
+      el.micStatusText.textContent = customStatusText || "Thu âm AI · Tự hiểu Anh/Việt";
       el.micStatusBar.classList.remove("hidden");
     } else if (nextState === "processing") {
       el.micBtn.disabled = true;
       el.micBtn.classList.add("processing");
-      el.micBtn.setAttribute("aria-label", "Đang xử lý giọng nói");
-      el.micStatusText.textContent = customStatusText || "Đang nhận diện...";
+      el.micBtn.setAttribute("aria-label", "AI đang nhận diện giọng nói");
+      el.micStatusText.textContent = customStatusText || "AI đang nhận diện...";
       el.micStatusBar.classList.add("is-processing");
       el.micStatusBar.classList.remove("hidden");
     } else {
       el.micBtn.disabled = false;
-      el.micBtn.setAttribute("aria-label", "Nhập bằng giọng nói");
+      el.micBtn.setAttribute("aria-label", "Thu âm bằng Micro AI (tự nhận diện Anh hoặc Việt)");
       el.micStatusBar.classList.add("hidden");
     }
   }
 
-  function clearMicTimers() {
-    if (state.micWatchdogTimer) {
-      clearTimeout(state.micWatchdogTimer);
-      state.micWatchdogTimer = null;
+  function stopSilenceMonitor() {
+    if (state.micSilenceInterval) {
+      clearInterval(state.micSilenceInterval);
+      state.micSilenceInterval = null;
     }
+    state.micAnalyser = null;
+    if (state.micAudioCtx) {
+      const ctx = state.micAudioCtx;
+      state.micAudioCtx = null;
+      try {
+        ctx.close().catch(() => {});
+      } catch (_) {}
+    }
+  }
+
+  function startDesktopSilenceMonitor(stream, sessionId) {
+    // Keep iOS 100% bare-metal MediaRecorder (no AudioContext) so iPhone stays zero-lag and never drops audio!
+    if (isIOSDevice()) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+
+    try {
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser); // Read-only: NOT connected to ctx.destination, ZERO ScriptProcessorNode!
+      state.micAudioCtx = ctx;
+      state.micAnalyser = analyser;
+
+      const data = new Uint8Array(analyser.fftSize);
+      let noiseFloor = 0.014;
+      let sampleCount = 0;
+
+      state.micSilenceInterval = setInterval(() => {
+        if (sessionId !== state.micSessionId || state.micState !== "listening" || !state.micAnalyser) {
+          stopSilenceMonitor();
+          return;
+        }
+        try {
+          analyser.getByteTimeDomainData(data);
+        } catch (_) {
+          return;
+        }
+        let sumSq = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = (data[i] - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / data.length);
+        sampleCount += 1;
+
+        // Calibrate ambient noise floor during first ~800ms
+        if (sampleCount <= 2) {
+          noiseFloor = Math.min(0.05, Math.max(0.012, rms * 1.4));
+        }
+        const voiceThreshold = Math.max(0.022, noiseFloor * 1.65);
+        const now = Date.now();
+
+        if (rms >= voiceThreshold) {
+          state.micHasDetectedVoice = true;
+          state.micLastVoiceAt = now;
+          if (el.micStatusText.textContent !== "Thu âm AI · Tự hiểu Anh/Việt") {
+            el.micStatusText.textContent = "Thu âm AI · Tự hiểu Anh/Việt";
+          }
+          return;
+        }
+
+        const refAt = state.micHasDetectedVoice ? state.micLastVoiceAt : state.micStartedAt;
+        const silentMs = now - refAt;
+        const limitMs = state.micHasDetectedVoice ? MIC_PAUSE_STOP_MS : MIC_INITIAL_SILENCE_MS;
+
+        if (state.micHasDetectedVoice && silentMs >= 4000 && silentMs < limitMs) {
+          el.micStatusText.textContent = "Đang chờ bạn nói tiếp...";
+        }
+
+        if (silentMs >= limitMs) {
+          if (state.micHasDetectedVoice) {
+            finishAiAudioRecording("silence");
+          } else {
+            abortAllMic(true);
+            showToast("Ngập ngừng quá lâu chưa nghe giọng nói — chạm Micro để nói lại nhé.");
+          }
+        }
+      }, 400);
+    } catch (_) {
+      stopSilenceMonitor();
+    }
+  }
+
+  function clearMicTimers() {
     if (state.micStartAckTimer) {
       clearTimeout(state.micStartAckTimer);
       state.micStartAckTimer = null;
@@ -878,18 +937,11 @@
       clearTimeout(state.micStopFallbackTimer);
       state.micStopFallbackTimer = null;
     }
-    if (state.micStartDelayTimer) {
-      clearTimeout(state.micStartDelayTimer);
-      state.micStartDelayTimer = null;
-    }
-    if (state.micProcessingTimer) {
-      clearTimeout(state.micProcessingTimer);
-      state.micProcessingTimer = null;
-    }
     if (state.micTimerInterval) {
       clearInterval(state.micTimerInterval);
       state.micTimerInterval = null;
     }
+    stopSilenceMonitor();
   }
 
   function stopMediaStreamOnly() {
@@ -904,31 +956,13 @@
     }
   }
 
-  function detachAndClearRecognition() {
-    const rec = state.recognition;
-    state.recognition = null;
-    if (rec) {
-      rec.onstart = null;
-      rec.onresult = null;
-      rec.onerror = null;
-      rec.onend = null;
-      rec.onspeechend = null;
-    }
-    return rec;
-  }
-
   function abortAllMic(silent = true) {
     state.micSessionId += 1;
     state.micCancelFlag = true;
+    state.micHasDetectedVoice = false;
+    state.micLastVoiceAt = 0;
     state.micCooldownUntil = Date.now() + 350;
     clearMicTimers();
-
-    const rec = detachAndClearRecognition();
-    if (rec) {
-      try {
-        rec.abort();
-      } catch (_) {}
-    }
 
     const mr = state.mediaRecorder;
     state.mediaRecorder = null;
@@ -943,8 +977,6 @@
     state.audioChunks = [];
     stopMediaStreamOnly();
 
-    state.micCapturedTranscript = "";
-    state.micBaseText = "";
     setMicUIState("idle");
     if (!silent) {
       showToast("Đã hủy thu âm.");
@@ -1002,8 +1034,8 @@
     el.emptyState.classList.add("hidden");
     el.resultView.classList.add("hidden");
     el.loadingState.classList.remove("hidden");
-    el.loadingSub.textContent = "Đang gửi đoạn thu âm cho Gemini AI nghe & chuyển chuẩn Mỹ...";
-    setMicUIState("processing", "AI đang nghe đoạn thu âm...");
+    el.loadingSub.textContent = "AI đang nghe (Anh/Việt) & chuyển sang chuẩn Mỹ...";
+    setMicUIState("processing", "AI đang nhận diện giọng nói...");
 
     try {
       const base64Audio = await blobToBase64(blob);
@@ -1041,16 +1073,22 @@
 
       if (sessionId !== state.micSessionId) return;
       const transcript = (data.transcript || "").trim();
-      if (transcript) {
-        el.sourceInput.value = transcript.slice(0, 800);
-        updateCharCount();
-        state.lastInput = transcript;
+      if (!transcript) {
+        el.loadingState.classList.add("hidden");
+        if (state.currentResult) el.resultView.classList.remove("hidden");
+        else el.emptyState.classList.remove("hidden");
+        showToast("Chưa nghe rõ giọng nói — bạn nói gần micro hơn một chút nhé!");
+        return;
       }
-      data.original = transcript || state.lastInput || "(Thu âm giọng nói)";
+
+      el.sourceInput.value = transcript.slice(0, 800);
+      updateCharCount();
+      state.lastInput = transcript;
+      data.original = transcript;
       renderResult(data);
       state.micConsecutiveErrors = 0;
       if (el.iosMicTip) el.iosMicTip.classList.add("hidden");
-      showToast("Đã nhận giọng nói & chuyển chuẩn Mỹ!");
+      showToast("AI đã nhận giọng nói & chuyển chuẩn Mỹ!");
     } catch (err) {
       el.loadingState.classList.add("hidden");
       el.errorText.textContent = err.message || "Không thể xử lý đoạn thu âm.";
@@ -1073,7 +1111,7 @@
     state.micUsedInPage = false;
     el.micBtn.classList.add("mic-ready-pulse");
     setTimeout(() => el.micBtn.classList.remove("mic-ready-pulse"), 2800);
-    showToast(msg || "Đã làm mới trang — chạm Micro để bắt đầu nói!");
+    showToast(msg || "Đã làm mới trang — chạm Micro AI để bắt đầu nói!");
   }
 
   async function startAiAudioRecording(sessionId, isAutoStart = false) {
@@ -1090,7 +1128,7 @@
     }, isAutoStart ? 2500 : 6000);
 
     try {
-      // Bare-metal getUserMedia({ audio: true }) — ZERO AudioContext, ZERO ScriptProcessor, ZERO CPU lag!
+      // Bare-metal getUserMedia({ audio: true }) — cleanest audio capture on iOS Safari & Chrome
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 
       if (state.micStartAckTimer) {
@@ -1106,6 +1144,8 @@
       state.mediaStream = stream;
       state.audioChunks = [];
       state.micCancelFlag = false;
+      state.micHasDetectedVoice = false;
+      state.micLastVoiceAt = 0;
 
       const chosenMime = pickRecorderMimeType();
       const mr = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
@@ -1146,17 +1186,21 @@
       mr.start();
       state.micStartedAt = Date.now();
       el.micTimer.textContent = "0:00";
-      setMicUIState("listening", "Thu âm AI", {
+      setMicUIState("listening", "Thu âm AI · Tự hiểu Anh/Việt", {
         showTimer: true,
         showActions: true
       });
+
+      // Desktop/Android: auto-stop ONLY after prolonged silence (10s after speaking / 18s initial)
+      // iOS: bare-metal MediaRecorder stays open through any hesitation until user taps Xong or 2 min limit
+      startDesktopSilenceMonitor(stream, sessionId);
 
       state.micTimerInterval = setInterval(() => {
         if (sessionId !== state.micSessionId) return;
         const elapsed = Math.floor((Date.now() - state.micStartedAt) / 1000);
         el.micTimer.textContent = formatTimerSec(elapsed);
         if (elapsed >= MIC_AI_MAX_SEC) {
-          finishAiAudioRecording();
+          finishAiAudioRecording("max-time");
         }
       }, 300);
     } catch (err) {
@@ -1176,12 +1220,19 @@
     }
   }
 
-  function finishAiAudioRecording() {
+  function finishAiAudioRecording(reason = "manual") {
     if (!state.mediaRecorder || state.micState !== "listening") return;
     const sid = state.micSessionId;
     const mr = state.mediaRecorder;
     state.micCancelFlag = false;
-    setMicUIState("processing", "Đang đóng gói âm thanh...", { showCancelOnly: true });
+    stopSilenceMonitor();
+    const statusLabel =
+      reason === "silence"
+        ? "Đã ngừng nói — đang gửi AI..."
+        : reason === "max-time"
+          ? "Đã đủ 2 phút — đang gửi AI..."
+          : "Đang đóng gói âm thanh...";
+    setMicUIState("processing", statusLabel, { showCancelOnly: true });
 
     state.micStopFallbackTimer = setTimeout(() => {
       if (sid !== state.micSessionId || !state.mediaRecorder) return;
@@ -1203,209 +1254,6 @@
         abortAllMic(true);
       }
     } catch (_) {
-      abortAllMic(true);
-    }
-  }
-
-  // --- Mode 2: Direct Speech (Web Speech API with Multi-Sentence Stitching & Edit-First UX) ---
-  function stitchTranscript(base, spoken) {
-    const cleanSpoken = (spoken || "").trim();
-    if (!cleanSpoken) return base;
-    if (!base) {
-      return cleanSpoken.charAt(0).toUpperCase() + cleanSpoken.slice(1);
-    }
-    const endsPunct = /[.!?]$/.test(base);
-    const nextChunk = endsPunct
-      ? cleanSpoken.charAt(0).toUpperCase() + cleanSpoken.slice(1)
-      : cleanSpoken;
-    return `${base} ${nextChunk}`;
-  }
-
-  function nudgeRewriteButton() {
-    el.rewriteBtn.classList.remove("pulse-ready");
-    void el.rewriteBtn.offsetWidth;
-    el.rewriteBtn.classList.add("pulse-ready");
-    setTimeout(() => el.rewriteBtn.classList.remove("pulse-ready"), 1700);
-  }
-
-  function armMicWatchdog(sessionId) {
-    if (state.micWatchdogTimer) {
-      clearTimeout(state.micWatchdogTimer);
-    }
-    state.micWatchdogTimer = setTimeout(() => {
-      if (sessionId !== state.micSessionId) return;
-      const captured = state.micCapturedTranscript.trim();
-      const base = state.micBaseText;
-      abortAllMic(true);
-      if (captured) {
-        el.sourceInput.value = stitchTranscript("", captured).slice(0, 800);
-        updateCharCount();
-        nudgeRewriteButton();
-        showToast("Đã nhận lời nói — sửa chữ nếu cần rồi bấm Chuyển sang chuẩn Mỹ!");
-      } else {
-        showToast("Hết thời gian chờ âm thanh, chạm micro để thử lại nhé.");
-      }
-    }, MIC_WATCHDOG_MS);
-  }
-
-  function recordMicError(errorCode) {
-    if (errorCode === "aborted") return;
-    state.micConsecutiveErrors += 1;
-    if (state.micConsecutiveErrors >= 2 && el.iosMicTip) {
-      el.iosMicTip.classList.remove("hidden");
-    }
-  }
-
-  function createRecognition(sessionId, isAutoStart = false) {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) return null;
-
-    const rec = new SR();
-    rec.lang = state.micLang;
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-
-    let finalText = "";
-    let hasStarted = false;
-
-    rec.onstart = () => {
-      if (sessionId !== state.micSessionId) return;
-      hasStarted = true;
-      state.micUsedInPage = true;
-      if (state.micStartAckTimer) {
-        clearTimeout(state.micStartAckTimer);
-        state.micStartAckTimer = null;
-      }
-      setMicUIState("listening", null, { showActions: true });
-      armMicWatchdog(sessionId);
-    };
-
-    rec.onresult = (event) => {
-      if (sessionId !== state.micSessionId) return;
-      if (state.micStartAckTimer) {
-        clearTimeout(state.micStartAckTimer);
-        state.micStartAckTimer = null;
-      }
-      armMicWatchdog(sessionId);
-
-      let interimText = "";
-      finalText = "";
-      for (let i = 0; i < event.results.length; i++) {
-        const res = event.results[i];
-        const seg = res?.[0]?.transcript || "";
-        if (res.isFinal) {
-          finalText += seg;
-        } else {
-          interimText += seg;
-        }
-      }
-
-      const liveChunk = (finalText + interimText).trim();
-      if (liveChunk) {
-        state.micCapturedTranscript = liveChunk;
-        el.sourceInput.value = stitchTranscript(state.micBaseText, liveChunk).slice(0, 800);
-        updateCharCount();
-      }
-    };
-
-    rec.onspeechend = () => {
-      if (sessionId !== state.micSessionId) return;
-      setMicUIState("processing", "Đang nhận diện...", { showCancelOnly: true });
-      // Crucial iOS fix: if onend never fires after onspeechend (classic 3rd-tap hang), finalize within 2.2s!
-      if (state.micStopFallbackTimer) clearTimeout(state.micStopFallbackTimer);
-      state.micStopFallbackTimer = setTimeout(() => {
-        if (sessionId !== state.micSessionId) return;
-        const captured = (finalText || state.micCapturedTranscript || "").trim();
-        abortAllMic(true);
-        if (captured) {
-          state.micConsecutiveErrors = 0;
-          el.sourceInput.value = stitchTranscript("", captured).slice(0, 800);
-          updateCharCount();
-          nudgeRewriteButton();
-          showToast("Đã chép lời! Bạn có thể sửa chữ rồi bấm Chuyển sang chuẩn Mỹ.");
-        }
-      }, 2200);
-    };
-
-    rec.onerror = (event) => {
-      if (sessionId !== state.micSessionId) return;
-      const code = event?.error || "unknown";
-      clearMicTimers();
-      detachAndClearRecognition();
-      setMicUIState("idle");
-
-      if (code === "aborted") return;
-
-      if (isAutoStart && !hasStarted && (code === "not-allowed" || code === "service-not-allowed")) {
-        showMicReadyFallback();
-        return;
-      }
-
-      recordMicError(code);
-      if (code === "not-allowed" || code === "service-not-allowed") {
-        showToast("Trình duyệt chưa cấp quyền micro. Hãy kiểm tra cài đặt Micro.");
-      } else if (code === "no-speech") {
-        showToast("Chưa nghe rõ giọng nói, hãy nói gần micro hơn nhé.");
-      } else {
-        showToast("Không nhận diện được giọng nói, hãy thử lại.");
-      }
-    };
-
-    rec.onend = () => {
-      if (sessionId !== state.micSessionId) return;
-      clearMicTimers();
-      detachAndClearRecognition();
-
-      const spoken = (finalText || state.micCapturedTranscript || "").trim();
-      const base = state.micBaseText;
-      state.micCapturedTranscript = "";
-      state.micBaseText = "";
-
-      if (spoken) {
-        state.micConsecutiveErrors = 0;
-        if (el.iosMicTip) el.iosMicTip.classList.add("hidden");
-        setMicUIState("processing", "Đang hoàn tất câu...");
-        el.sourceInput.value = stitchTranscript(base, spoken).slice(0, 800);
-        updateCharCount();
-
-        state.micProcessingTimer = setTimeout(() => {
-          if (sessionId !== state.micSessionId) return;
-          setMicUIState("idle");
-          nudgeRewriteButton();
-          showToast("Đã chép lời! Bạn có thể sửa chữ rồi bấm Chuyển sang chuẩn Mỹ.");
-        }, MIC_PROCESSING_LOCK_MS);
-      } else {
-        setMicUIState("idle");
-      }
-    };
-
-    return rec;
-  }
-
-  function finishDirectSpeech() {
-    if (state.micState !== "listening") return;
-    setMicUIState("processing", "Đang nhận diện...");
-    const activeRec = state.recognition;
-    const sid = state.micSessionId;
-    const base = state.micBaseText;
-    if (activeRec) {
-      try {
-        activeRec.stop();
-      } catch (_) {
-        abortAllMic(true);
-      }
-      state.micWatchdogTimer = setTimeout(() => {
-        if (sid !== state.micSessionId) return;
-        const captured = state.micCapturedTranscript.trim();
-        abortAllMic(true);
-        if (captured) {
-          el.sourceInput.value = stitchTranscript(base, captured).slice(0, 800);
-          updateCharCount();
-          nudgeRewriteButton();
-        }
-      }, 2500);
-    } else {
       abortAllMic(true);
     }
   }
@@ -1433,11 +1281,25 @@
     // If currently listening, finish cleanly (do NOT reload while stopping an active recording)
     if (state.micState === "listening") {
       if (state.mediaRecorder) {
-        finishAiAudioRecording();
-      } else if (state.micMode === "ai") {
-        abortAllMic(false);
+        finishAiAudioRecording("manual");
       } else {
-        finishDirectSpeech();
+        abortAllMic(false);
+      }
+      return;
+    }
+
+    // Unified AI Mic requires Gemini AI + MediaRecorder support
+    if (!canUseAiAudio()) {
+      const hasRecorder =
+        typeof navigator !== "undefined" &&
+        Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) &&
+        typeof window.MediaRecorder !== "undefined";
+      if (!hasRecorder) {
+        showToast("Trình duyệt không hỗ trợ ghi âm — hãy dùng Micro trên bàn phím nhé.");
+        if (el.iosMicTip) el.iosMicTip.classList.remove("hidden");
+      } else {
+        showToast("Hãy bật Gemini AI và nhập API Key để dùng Micro AI (tự hiểu Anh/Việt)!");
+        openSettings();
       }
       return;
     }
@@ -1462,91 +1324,20 @@
     // Fresh start: clear previous text for a clean new turn
     const sessionId = ++state.micSessionId;
     clearMicTimers();
-    const stale = detachAndClearRecognition();
-    if (stale) {
-      try {
-        stale.abort();
-      } catch (_) {}
-    }
     stopMediaStreamOnly();
 
-    state.micCapturedTranscript = "";
-    state.micBaseText = "";
+    state.micStartedAt = Date.now();
     el.sourceInput.value = "";
     updateCharCount();
 
-    const wasKeyboardOpen = document.activeElement === el.sourceInput;
-    if (wasKeyboardOpen) {
+    if (document.activeElement === el.sourceInput) {
       el.sourceInput.blur();
     }
 
-    // Branch A: Pure Zero-Lag MediaRecorder AI Audio (invoked synchronously inside click gesture!)
-    if (state.micMode === "ai" && canUseAiAudio()) {
-      setMicUIState("listening", "Đang mở Micro AI...", { showTimer: true, showActions: true });
-      startAiAudioRecording(sessionId, isAutoStart);
-      return;
-    }
-
-    // Branch B: Direct Live Speech (Web Speech API)
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      showToast("Trình duyệt chưa hỗ trợ Web Speech — hãy bật Gemini AI để dùng Thu âm AI hoặc dùng Micro bàn phím iPhone.");
-      if (el.iosMicTip) el.iosMicTip.classList.remove("hidden");
-      return;
-    }
-
-    const launchDirectSpeech = () => {
-      if (sessionId !== state.micSessionId) return;
-      const freshRec = createRecognition(sessionId, isAutoStart);
-      if (!freshRec) {
-        setMicUIState("idle");
-        return;
-      }
-      state.recognition = freshRec;
-      armMicWatchdog(sessionId);
-
-      // Start-Ack Watchdog: if browser blocks auto-start or iOS Web Speech silently deadlocks
-      state.micStartAckTimer = setTimeout(() => {
-        if (sessionId !== state.micSessionId) return;
-        abortAllMic(true);
-        if (isAutoStart) {
-          showMicReadyFallback();
-          return;
-        }
-        recordMicError("start-ack-timeout");
-        if (canUseAiAudio()) {
-          state.micMode = "ai";
-          state.settings.micMode = "ai";
-          persistSettings();
-          syncMicModeUI();
-          showToast("Web Speech bị trình duyệt treo — đã tự chuyển sang Thu âm AI ổn định hơn! Bấm lại Micro nhé.");
-        } else {
-          if (el.iosMicTip) el.iosMicTip.classList.remove("hidden");
-          showToast("Trình duyệt bị kẹt Web Speech — đã tự đặt lại. Bấm Micro thử lại hoặc dùng Micro bàn phím!");
-        }
-      }, isAutoStart ? 2000 : 3500);
-
-      try {
-        freshRec.start();
-      } catch (err) {
-        clearMicTimers();
-        detachAndClearRecognition();
-        setMicUIState("idle");
-        if (isAutoStart) {
-          showMicReadyFallback();
-          return;
-        }
-        recordMicError(err?.name || "start-error");
-        showToast("Micro chưa kịp khởi động, hãy chạm lại sau 1 giây nhé.");
-      }
-    };
-
-    setMicUIState("listening", null, { showActions: true });
-    if (wasKeyboardOpen && !isAutoStart) {
-      state.micStartDelayTimer = setTimeout(launchDirectSpeech, MIC_BLUR_DELAY_MS);
-    } else {
-      launchDirectSpeech();
-    }
+    // Pure AI Audio Recording (invoked synchronously inside click gesture!)
+    el.micTimer.textContent = "0:00";
+    setMicUIState("listening", "Đang mở Micro AI...", { showTimer: true, showActions: true });
+    startAiAudioRecording(sessionId, isAutoStart);
   }
 
   // --- Copy & Phrasebook ---
@@ -1759,9 +1550,8 @@
 
     if (el.micFinishBtn) {
       el.micFinishBtn.addEventListener("click", () => {
-        if (state.mediaRecorder) finishAiAudioRecording();
-        else if (state.micMode === "ai") abortAllMic(false);
-        else finishDirectSpeech();
+        if (state.mediaRecorder) finishAiAudioRecording("manual");
+        else abortAllMic(false);
       });
     }
 
@@ -1845,26 +1635,6 @@
     }
 
     window.addEventListener("resize", updateEnginePill);
-
-    el.micLangBtn.addEventListener("click", () => {
-      if (state.micState !== "idle") {
-        abortAllMic(true);
-      }
-      const order = canUseAiAudio() ? ["ai", "en", "vi"] : ["en", "vi"];
-      const idx = order.indexOf(state.micMode);
-      state.micMode = order[(idx + 1) % order.length];
-      state.settings.micMode = state.micMode;
-      persistSettings();
-      syncMicModeUI();
-
-      if (state.micMode === "ai") {
-        showToast("Micro: Thu âm AI (mỗi lần bấm là một lượt nói mới)");
-      } else if (state.micMode === "vi") {
-        showToast("Micro: Nói trực tiếp Tiếng Việt (mỗi lần bấm là một lượt nói mới)");
-      } else {
-        showToast("Micro: Nói trực tiếp Tiếng Anh (mỗi lần bấm là một lượt nói mới)");
-      }
-    });
 
     el.micBtn.addEventListener("click", () => toggleDictation());
     el.openAiFromHintBtn.addEventListener("click", openSettings);
@@ -1966,7 +1736,6 @@
 
     el.saveSettingsBtn.addEventListener("click", () => {
       const checked = document.querySelector('input[name="engineMode"]:checked');
-      const prevMode = state.settings.mode;
       const prevModel = state.settings.model;
       state.settings.mode = checked ? checked.value : "local";
       state.settings.model = el.geminiModelSelect.value;
@@ -1974,19 +1743,11 @@
         state.settings.transport = "";
       }
       state.settings.apiKey = el.geminiApiKeyInput.value.trim();
-      if (state.settings.mode === "gemini" && prevMode !== "gemini" && canUseAiAudio()) {
-        state.micMode = "ai";
-        state.settings.micMode = "ai";
-      } else if (state.settings.mode !== "gemini" && state.micMode === "ai") {
-        state.micMode = "en";
-        state.settings.micMode = "en";
-      }
       persistSettings();
-      syncMicModeUI();
       closeSettings();
       showToast(
         state.settings.mode === "gemini"
-          ? `Đã bật Gemini AI (${state.settings.model}) & Thu âm AI`
+          ? `Đã bật Gemini AI (${state.settings.model}) & Micro AI (tự hiểu Anh/Việt)`
           : "Đã chuyển sang Free Smart Engine"
       );
     });
@@ -2030,7 +1791,6 @@
     loadStorage();
     el.savedCountBadge.textContent = String(state.saved.length);
     updateEnginePill();
-    initDefaultMicMode();
 
     let reloadedForMic = false;
     let reloadedByBrand = false;
@@ -2049,7 +1809,7 @@
     updateCharCount();
     bindEvents();
     registerServiceWorker();
-    checkServerHealth().then(() => initDefaultMicMode());
+    checkServerHealth();
 
     if (reloadedByBrand) {
       showToast("Đã làm mới — sẵn sàng nhập câu mới!");
