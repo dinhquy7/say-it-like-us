@@ -21,6 +21,27 @@
     texting: "Nhắn tin / Slack nhanh (Texting)"
   };
 
+  const TONE_LABELS_SHORT = {
+    everyday: "Đời sống Mỹ",
+    casual: "Thân mật",
+    workplace: "Công sở Mỹ",
+    texting: "Nhắn tin"
+  };
+
+  function getToneBadgeText(tone) {
+    const isMobile = window.matchMedia && window.matchMedia("(max-width: 600px)").matches;
+    if (isMobile) return TONE_LABELS_SHORT[tone] || TONE_LABELS_SHORT.everyday;
+    return TONE_LABELS[tone] || TONE_LABELS.everyday;
+  }
+
+  function getEngineTagText(result) {
+    const isMobile = window.matchMedia && window.matchMedia("(max-width: 600px)").matches;
+    if (result.engine === "gemini") {
+      return isMobile ? formatShortModelLabel(result.model) : `Gemini · ${result.model}`;
+    }
+    return isMobile ? "Free Engine" : result.model || "Free Smart Engine";
+  }
+
   const state = {
     activeTone: "everyday",
     currentResult: null,
@@ -288,9 +309,8 @@
     const activeText = getActiveRewrittenText();
     const saigonText = getActiveSaigonText();
 
-    el.activeToneBadge.textContent = TONE_LABELS[state.activeTone] || TONE_LABELS.everyday;
-    el.engineTag.textContent =
-      result.engine === "gemini" ? `Gemini · ${result.model}` : result.model || "Free Smart Engine";
+    el.activeToneBadge.textContent = getToneBadgeText(state.activeTone);
+    el.engineTag.textContent = getEngineTagText(result);
     el.rewrittenSentence.textContent = activeText;
 
     if (saigonText) {
@@ -302,6 +322,16 @@
 
     el.aiUpgradeHint.classList.toggle("hidden", !result.noRealChange);
     updateSaveButtonState();
+
+    // On iPhone/mobile, smoothly reveal the result card if it sits below the fold
+    if (window.innerWidth <= 960 && el.outputPanel) {
+      requestAnimationFrame(() => {
+        const rect = el.outputPanel.getBoundingClientRect();
+        if (rect.bottom > window.innerHeight || rect.top < 56) {
+          el.outputPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      });
+    }
   }
 
   function updateActiveToneView() {
@@ -309,7 +339,7 @@
     syncToneTabs();
     const activeText = getActiveRewrittenText();
     const saigonText = getActiveSaigonText();
-    el.activeToneBadge.textContent = TONE_LABELS[state.activeTone] || TONE_LABELS.everyday;
+    el.activeToneBadge.textContent = getToneBadgeText(state.activeTone);
     el.rewrittenSentence.textContent = activeText;
     if (saigonText) {
       el.saigonMeaningText.textContent = saigonText;
